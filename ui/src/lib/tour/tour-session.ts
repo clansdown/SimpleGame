@@ -11,7 +11,13 @@ let activeTourId: number = 0;
 let nextTourId: number = 0;
 let lifecycleRequestId: number = 0;
 
-/** Read-only state consumed by the overlay. */
+/**
+ * Read-only state for the overlay and host UI.
+ *
+ * The store is `idle` before any tour starts and after `destroyTourSession()`
+ * resets it. State from a replaced or destroyed controller is ignored, so the
+ * latest session owns the published value.
+ */
 export const activeTourState: Readable<TourViewState> = {
     subscribe: stateStore.subscribe,
 };
@@ -73,22 +79,40 @@ export function getActiveTourController(): TourController | null {
     return activeTour;
 }
 
-/** Advances the active tour. */
+/**
+ * Advances the active tour to the next effective step.
+ *
+ * No-op when no tour is active or when the active controller is in a
+ * transition.
+ */
 export function nextTourStep(): void {
     activeTour?.next();
 }
 
-/** Returns to the previous active tour step. */
+/**
+ * Returns the active tour to the previous effective step.
+ *
+ * No-op when no tour is active or when the active controller is in a
+ * transition.
+ */
 export function previousTourStep(): void {
     activeTour?.previous();
 }
 
-/** Skips the active tour. */
+/**
+ * Ends the active tour through its skip path, invoking `onSkip`.
+ *
+ * No-op when no tour is active.
+ */
 export function skipTour(): void {
     activeTour?.skip();
 }
 
-/** Finishes the active tour normally. */
+/**
+ * Ends the active tour normally, invoking `onFinish`.
+ *
+ * No-op when no tour is active.
+ */
 export function finishTour(): void {
     activeTour?.finish();
 }
@@ -96,8 +120,9 @@ export function finishTour(): void {
 /**
  * Destroys the active tour and resets the published state.
  *
- * A tour started by a teardown callback wins; the state store is not reset over
- * that new tour.
+ * Finish/skip callbacks are not invoked; step leave callbacks still run for the
+ * attached step. A tour started by a teardown callback wins, so the state store
+ * is not reset over that new tour.
  */
 export function destroyTourSession(): void {
     const requestId = ++lifecycleRequestId;

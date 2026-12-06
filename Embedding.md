@@ -417,22 +417,43 @@ nulled or disposed.
 
 ### Tours (`tour/`)
 
+See [Guided Tours](#guided-tours) for lifecycle behavior, examples, and the
+full option/state reference.
+
 | Export | Kind | Description |
 |---|---|---|
-| `startTour(options)` | function | Start a guided tour, replacing any active tour. Returns a `TourController`. |
-| `TourOverlay` | Svelte component | Full-screen DOM/SVG tour layer. Mount it inside a positioned container that covers the canvas. |
-| `TourController` | class | Controls `next()`, `previous()`, `goTo()`, `skip()`, `finish()`, `destroy()`, and `refresh()`. |
-| `TourOptions` | type | Tour steps, Markdown assets, theme, pause, camera, interaction/keyboard defaults, and callbacks. |
+| `activeTourState` | readable store | Read-only `TourViewState` published by the current tour session. It is `idle` before any tour starts and after `destroyTourSession()` resets it. |
+| `startTour(options)` | function | Start a guided tour, replacing any active tour. Returns the `TourController` that owns the session when the call returns. |
+| `getActiveTourController()` | function | Returns the active controller, or `null`. |
+| `nextTourStep()` / `previousTourStep()` | function | Advance or rewind the active tour. No-op without an active tour. |
+| `skipTour()` / `finishTour()` | function | End the active tour as skipped or finished. No-op without an active tour. |
+| `destroyTourSession()` | function | Tear down the active tour without finish/skip callbacks (step leave still runs) and reset published state. Use on host teardown. |
+| `TourOverlay` | Svelte component | Full-screen DOM/SVG tour layer. Requires the `canvas` prop. Mount one instance inside a positioned container that exactly covers the canvas. |
+| `TourController` | class | Created by `startTour()`. `next()`, `previous()`, `goTo(authoredIndex)`, `skip()`, `finish()`, `destroy()`, `refresh()`, and `getState()`. Controllers become inert after replacement or teardown. |
+| `TourOptions` | type | Steps, assets, theme, pause, camera, interaction/keyboard defaults, and callbacks. |
 | `TourStep` | type | One target, Markdown card, interaction mode, keyboard focus, highlight/pointer options, graphics, camera, and callbacks. |
+| `TourResolvedStep` | type | A step with defaults and graphics/Markdown resolved; exposed as `TourViewState.step`. |
+| `TourStatus` | type | `"idle"`, `"active"`, `"finished"`, `"skipped"`, `"replaced"`, or `"destroyed"`. |
 | `TourKeyboardMode` | type | `"auto"`, `"tour"`, `"game"`, or `"none"`. |
+| `TourPlacement` | type | `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`, or `"center"`. |
 | `TourTarget` | type | `GameObject`, screen rectangle, board rectangle, or custom resolver. |
+| `TourTargetBoundsMode` | type | `"visual"` or `"hitbox"`. |
+| `TourSpace` | type | `"screen"` or `"board"`. |
+| `TourRect` | type | `{ x, y, width, height }`. |
 | `TourTheme` | type | Colors, card styling, typography, progress, ring/pointer styling, and default backdrop/card graphics. |
 | `TourGraphic` | type | Image source, fit, position, opacity, and optional dimensions for card/backdrop/media slots. |
 | `TourGraphicSource` | type | URL string, `HTMLImageElement`, or `{ asset: name }` resolved through `InlineImageMap`. |
 | `TourHighlightOptions` | type | Decorative ring shape, padding, radius, color, width, glow, and pulse. The spotlight/input hole itself follows the target rectangle. |
+| `TourHighlightShape` | type | `"roundedRect"`, `"rect"`, `"circle"`, or `"ellipse"`. |
 | `TourPointerOptions` | type | Arrow/line/chevron style, color, width, and size. |
+| `TourPointerStyle` | type | `"arrow"`, `"line"`, or `"chevron"`. |
 | `TourInteractionMode` | type | `"blocked"`, `"target"`, or `"passthrough"`. |
-| `TourViewState` | type | Read-only state exposed by `activeTourState`, including `tourId`, `stepKey`, authored `stepIndex`/`stepCount`, effective `stepPosition`/`effectiveStepCount`, and target geometry. |
+| `TourCameraMode` | type | `"reveal"` or `"none"`. |
+| `TourStepCameraOptions` | type | Per-step `mode`, `margin`, `animate`, and `durationMs`. |
+| `TourCameraExitPosition` | type | `"leave"` or `"restore"`. |
+| `TourCameraExitFollow` | type | `"restore"` or `"leave"`. |
+| `TourCameraOptions` | type | Per-tour/step camera reveal defaults plus `exitPosition` and `exitFollow`. |
+| `TourViewState` | type | Read-only state exposed by `activeTourState`; see [View state](#view-state). |
 
 ---
 
@@ -2167,6 +2188,16 @@ A tour is an ordered list of steps that spotlight or point at game components,
 show Markdown callout cards, and optionally let the player press the highlighted
 target to advance.
 
+**In this section:** [Programmatic control and state](#programmatic-control-and-state) ·
+[Callbacks](#callbacks) · [Targets](#targets) ·
+[Interaction](#interaction-and-target-press) · [Keyboard focus](#keyboard-focus) ·
+[Camera](#camera) · [Pause and Escape](#pause) ·
+[Markdown and images](#markdown-and-images) ·
+[Graphics and theme](#graphics-and-theme) ·
+[Step/tour references](#step-and-tour-references) ·
+[Missing steps](#missing-targets-and-empty-steps) ·
+[Pitfalls](#common-pitfalls) · [Limitations](#limitations)
+
 The standard `App.svelte` mounts the overlay next to the canvas. If you embed
 SimpleGame elsewhere, place the overlay in a positioned container that exactly
 covers the canvas:
@@ -2219,6 +2250,174 @@ whenLoaded(() => {
 });
 ```
 
+### Programmatic control and state
+
+The session helpers in `tour/tour-session.ts` are the normal programmatic
+surface:
+
+```typescript
+import {
+    activeTourState,
+    destroyTourSession,
+    finishTour,
+    getActiveTourController,
+    nextTourStep,
+    previousTourStep,
+    skipTour,
+    startTour,
+} from "./lib/tour/tour-session";
+import type { TourController } from "./lib/tour/tour-controller";
+import type {
+    TourOptions,
+    TourStep,
+    TourTarget,
+    TourViewState,
+} from "./lib/tour/tour-types";
+```
+
+Use `startTour()` to begin a tour and keep the returned controller if you need
+to navigate a specific tour:
+
+```typescript
+const controller = startTour(options);
+
+controller.next();
+controller.previous();
+controller.goTo(2);       // zero-based authored step index
+controller.refresh();     // re-resolve the current target
+```
+
+Calling `startTour()` again replaces the old tour. The old controller no longer
+owns the session and its public methods become no-ops after teardown; use
+`getActiveTourController()` if you do not already hold the current controller.
+Navigation methods are also no-ops once a controller is terminal. Reentrant
+lifecycle calls use a last-request-wins rule, so a nested `startTour()` or
+`destroyTourSession()` issued from a callback owns the session. Construct
+controllers through `startTour()`; the controller’s `start()` method is the
+lifecycle entry point, not a normal app API.
+
+`goTo()` takes an authored `TourStep[]` index, clamps it to the valid range, and
+scans in the direction of travel until it finds an effective step. `next()` and
+`previous()` also scan past skipped or missing steps. `skip()` and `finish()` end
+the tour through their respective callbacks. `destroy()` is primarily for session
+teardown and does not run finish/skip callbacks, though step leave callbacks
+still run; prefer `destroyTourSession()`.
+
+`refresh()` re-resolves the current target without changing the step. Call it
+after layout/reflow, scrolling, or moving a target when the overlay should update
+immediately. It is ignored during a transition and on a terminal controller.
+Inside step-entry callbacks, read the already-published state with `getState()`
+instead of calling `refresh()`. `getState()` returns that controller’s last
+published state and does not follow a newer session after replacement.
+
+Hosts that need to hide their own UI or build custom controls can subscribe to
+`activeTourState`:
+
+```svelte
+<script lang="ts">
+    import { activeTourState } from "./lib/tour/tour-session";
+</script>
+
+{#if $activeTourState.status === "active" && $activeTourState.step}
+    <div class="tour-indicator">
+        Step {$activeTourState.stepPosition + 1} of
+        {$activeTourState.effectiveStepCount}
+    </div>
+{/if}
+```
+
+`TourOverlay` already consumes this store, so a second subscription is only
+needed for host UI. Published state can be `finished` or `skipped` after a
+natural terminal transition. `replaced` and `destroyed` are teardown states and
+are normally followed immediately by a new active state or by `idle`. State
+publication is gated by session identity, so a replaced or destroyed controller
+cannot overwrite the new session’s state.
+
+`TourOverlay` calls `destroyTourSession()` on its own unmount. Call it from your
+host as well if you tear down the session independently. Do not call
+`destroyTourSession()` merely to advance a step.
+
+#### View state
+
+| Field | Meaning |
+|---|---|
+| `tourId` | Session identity. Changes when a new tour starts. |
+| `status` | `TourStatus` value. |
+| `stepIndex` | Zero-based authored step index. It is the last selected index when no step is attached, or `0` before any step. |
+| `stepPosition` | Zero-based position in the currently effective step list, or `-1` when no step is attached. |
+| `stepCount` | Authored step count. Retained for compatibility. |
+| `effectiveStepCount` | Steps currently considered eligible. Missing future targets can reduce this. |
+| `stepKey` | Stable identity for the attached entry. Empty when no step is attached. It changes on entry/re-entry, not on target movement or `refresh()`. |
+| `step` | Resolved step snapshot, or `null`. Treat it as read-only. |
+| `targetScreenRect` | Current target rectangle in canvas pixels, or `null`. |
+| `targetBoardRect` | Current target rectangle in board units, or `null`. |
+| `canGoBack` | Whether Back has an effective previous step. |
+| `canGoNext` | Whether the controller is active. The Next/Finish label uses `effectiveStepCount`. |
+| `progress` | Effective progress in `0..1`, or `0` without a step. |
+| `gameStarted` | Whether the engine’s click-to-begin/loading phase has completed. |
+| `closeOnEscape` | Resolved `closeOnEscape` policy. |
+
+Use `stepIndex` for authored callbacks and `stepPosition` for display.
+
+### Callbacks
+
+Callbacks are SDK hooks, not event listeners. Exceptions are logged and the tour
+continues. The authored `index` passed to `onStepEnter`, `onStepLeave`, and
+`onTargetMissing` is the index in the original `steps` array, not the effective
+`stepPosition`.
+
+| Callback | Arguments | When it runs | State visible through `getState()` |
+|---|---|---|---|
+| `TourOptions.onStart` | none | After the tour becomes active, camera/pause setup and subscriptions, before the first step is selected. | `active`, no attached step. |
+| `TourStep.onEnter` | none | After the new step state is published, before `onStepEnter`. | New step. |
+| `TourOptions.onStepEnter` | `(step, authoredIndex)` | After `onEnter`, before camera reveal/auto-advance setup. | New step. |
+| `TourStep.onLeave` | none | Normal transition: after the old step is detached, before the new step is published. Terminal: after terminal state publication. | Normal: old step. Terminal: terminal, no step. |
+| `TourOptions.onStepLeave` | `(step, authoredIndex)` | Immediately after `onLeave`, with the same state visibility. | Normal: old step. Terminal: terminal, no step. |
+| `TourOptions.onTargetMissing` | `(step, authoredIndex)` | After the missing step is marked skipped, before the current step is detached or scanning continues. | The previous published state/current step, if any. |
+| `TourOptions.onFinish` | none | After terminal cleanup, terminal state publication, pause handling, and terminal `onStepLeave`. | `finished`. |
+| `TourOptions.onSkip` | none | Same as `onFinish`, with status `skipped`. | `skipped`. |
+
+Transition-time callbacks run under the advance lock. Same-controller `next()`,
+`previous()`, `goTo()`, and `refresh()` calls made from them while a transition
+is being committed are ignored. Same-controller `skip()` and `finish()` are
+allowed and end the tour immediately. Session-level `startTour()` and
+`destroyTourSession()` are also allowed. Starting a new tour from a transition
+callback makes the old controller terminal and abandons its remaining
+transition work; callbacks already in progress can still finish. If `onStart`
+ends or replaces the tour, no step is selected. If `onEnter` ends or replaces
+the tour, `onStepEnter` and the step’s camera setup are skipped. If
+`onStepEnter` ends or replaces the tour, camera setup is skipped.
+
+Terminal leave callbacks (`onLeave`/`onStepLeave`), `onFinish`, and `onSkip` run
+after terminal publication and are not under the transition lock. Replacement
+and destroy teardown also produce terminal leave callbacks, but do not call
+`onFinish` or `onSkip`. The old controller is already terminal, so its own
+navigation methods are no-ops. A terminal callback can start a new tour; if it
+does, the new tour wins and the old tour’s remaining terminal callbacks still run
+afterwards.
+
+`onTargetMissing` can be called while scanning a future step as well as for the
+current step. The step is already marked skipped, so it will not be presented
+later. If the callback starts a new tour, the old scan aborts.
+
+```typescript
+startTour({
+    steps,
+    onStart: () => {
+        console.log("tour started");
+    },
+    onStepEnter: (step, authoredIndex) => {
+        console.log("entered", authoredIndex, step.id);
+    },
+    onTargetMissing: (step, authoredIndex) => {
+        console.warn("target unavailable", authoredIndex, step.id);
+    },
+    onFinish: () => {
+        console.log("tour finished");
+    },
+});
+```
+
 ### Targets
 
 `TourStep.target` accepts:
@@ -2235,6 +2434,20 @@ few frames on entry and while it is the current step, allowing layout and
 measurement to settle. Resolver targets that return `null` are treated as
 missing; resolver authors should return a non-null rectangle whenever the target
 should be shown.
+
+Resolver targets are useful for geometry the engine cannot infer:
+
+```typescript
+const dynamicTarget: TourTarget = {
+    kind: "resolver",
+    space: "screen",
+    resolve: () => getHudPanelRect(), // TourRect in canvas pixels, or null
+};
+```
+
+The resolver runs while the step is active and whenever `refresh()` or the
+frame loop needs fresh geometry. It must return a usable rectangle in the
+declared space, or `null` when the target is unavailable.
 
 ### Interaction and target press
 
@@ -2303,6 +2516,25 @@ already framed. Exit restoration applies only if the tour actually activated a
 camera override; tours with only HUD/screen targets do not move or restore the
 camera.
 
+Camera options:
+
+| Option | Default | Notes |
+|---|---|---|
+| `mode` | `"reveal"` | `"none"` disables camera movement for a step. A step-level `camera.mode` overrides the tour default. |
+| `margin` | `48` | Board-space margin kept around the revealed target. Negative values are clamped to `0`. |
+| `animate` | `true` | Reduced-motion preference forces `false` for the step. |
+| `durationMs` | `320` | Reduced-motion preference forces `0`. |
+| `exitPosition` | `"leave"` | Tour-wide only: `"restore"` returns to the start snapshot. |
+| `exitFollow` | `"restore"` | Tour-wide only: `"leave"` keeps the follow state present at exit. |
+
+`camera` can be supplied in `TourOptions` as the tour default and in a
+`TourStep` for per-step overrides. `exitPosition` and `exitFollow` are read from
+`TourOptions.camera`.
+
+`advanceOnCameraSettled: true` advances when the current step’s camera has
+finished moving. If the step has no camera movement, it advances effectively
+immediately after entry.
+
 Camera exit defaults:
 
 - `camera.exitPosition: "leave"` — keep the final camera position;
@@ -2321,8 +2553,10 @@ react should leave pausing off.
 
 `closeOnEscape` defaults to `true`. When true, the tour captures Escape before
 the canvas and the game does not receive it. Set it to `false` if the game needs
-Escape while a tour is active; the tour then leaves Escape entirely to the game.
-The Skip button remains available.
+Escape while a tour is active; the tour then does not consume Escape. Whether
+the game receives it depends on focus: use `keyboard: "game"` or otherwise keep
+the canvas focused. The Skip button remains available unless the step sets
+`showControls: false`.
 
 ### Markdown and images
 
@@ -2368,18 +2602,112 @@ the image's intrinsic size instead of a 1×1 box.
   step.
 
 `TourGraphic.source` accepts a URL string, `HTMLImageElement`, or
-`{ asset: name }` resolved through the tour's `InlineImageMap`. `fit`,
-`position`, `opacity`, `width`, and `height` are optional.
+`{ asset: name }` resolved through the tour's `InlineImageMap`. `fit` defaults to
+`"contain"` for `media` and `"cover"` for backdrop/card backgrounds.
+`position` defaults to `"center"`, `alt` defaults to an empty string, `opacity`
+is clamped to `0..1`, and `width`/`height` are optional CSS-pixel dimensions.
 
 The theme controls accent/dim colors, card surface, typography, radius, shadow,
 ring/pointer styling, motion duration, and progress visibility.
 
+| Theme option | Default | Notes |
+|---|---|---|
+| `accentColor` | `"#66aaff"` | Base accent used by ring/pointer defaults. |
+| `dimColor` | `rgba(0, 0, 0, 0.64)` | Backdrop dim layer. |
+| `cardBackgroundColor` | `rgba(20, 24, 32, 0.96)` | Card surface when no card background image is set. |
+| `cardTextColor` | `"#f4f6fb"` | Primary card text. |
+| `cardMutedTextColor` | `"#b8c0cf"` | Secondary card text. |
+| `cardBorderColor` | `rgba(255, 255, 255, 0.14)` | Card border. |
+| `cardRadius` | `16` | Card corner radius. |
+| `cardMaxWidth` | `400` | Clamped to at least `240`. |
+| `cardPadding` | `20` | Card inner padding. |
+| `cardShadow` | `0 18px 60px rgba(0, 0, 0, 0.5)` | Card box shadow. |
+| `fontFamily` | system UI stack | Card body font. |
+| `headingFontFamily` | `fontFamily` when set | Card heading font. |
+| `ringColor` | `accentColor` | Decorative target ring. |
+| `ringWidth` | `3` | Ring stroke width. |
+| `pointerColor` | `accentColor` | Card pointer color. |
+| `pointerSize` | `14` | Pointer size. |
+| `motionDurationMs` | `180` | Card/ring motion duration; capped at `2000`. |
+| `showProgress` | `true` | Show effective-step progress when controls are visible. |
+| `backdrop` | `null` | Default full-screen backdrop graphic. |
+| `cardBackground` | `null` | Default card background graphic. |
+
+Negative numeric theme values are clamped to `0` where applicable.
+
+Highlight and pointer options:
+
+| Option | Default | Notes |
+|---|---|---|
+| `highlight.shape` | `"roundedRect"` | `roundedRect`, `rect`, `circle`, or `ellipse`. |
+| `highlight.padding` | `8` | Decorative ring padding. Does not change the input hole. |
+| `highlight.radius` | `12` | Rounded-rectangle ring radius. |
+| `highlight.color` | theme ring color | Ring stroke. |
+| `highlight.width` | theme ring width | Ring stroke width. |
+| `highlight.glow` | `true` | Add a glow effect. |
+| `highlight.pulse` | `true` | Animate the ring; suppressed by reduced motion. |
+| `pointer.style` | `"arrow"` | `arrow`, `line`, or `chevron`. |
+| `pointer.color` | theme pointer color | Card pointer color. |
+| `pointer.width` | `2` | Pointer stroke width. |
+| `pointer.size` | theme pointer size | Pointer size. |
+
+`highlight: false` disables the ring. `pointer: false` disables the pointer.
+Pointers are also omitted for center placement or when the step has no card.
+
+### Step and tour references
+
+#### `TourStep`
+
+| Field | Default | Notes |
+|---|---|---|
+| `id` | none | Author-chosen stable identity for diagnostics and host logic. `stepKey` remains the runtime identity. |
+| `target` | none | GameObject, rectangle, or resolver. Omit only for a card-only step; camera-only steps need a target. |
+| `targetBounds` | `"visual"` | `"hitbox"` uses the object’s hitbox for the ring, hole, target press, and camera target. |
+| `markdown` | `""` | Trusted card Markdown. A non-empty value or media creates a card. |
+| `placement` | `"auto"` | `auto`, `top`, `bottom`, `left`, `right`, or `center`. `auto` tries bottom, top, right, then left before scoring overflow. `center` is used for explicit center placement, no target, or an offscreen target; otherwise the best side placement is clamped into the viewport. |
+| `interaction` | inferred | Step value, then `TourOptions.interaction`, then inferred: target → target, card → blocked, otherwise passthrough. |
+| `advanceOnTargetPress` | `true` when target + non-blocked | Advances after a recognized canvas click inside the target. Blocked interaction disables it. |
+| `advanceOnCameraSettled` | `false` | Advance when the step camera settles. With no camera movement this is effectively immediate. |
+| `highlight` | enabled for targets | `false` or `TourHighlightOptions`. Decorative only; does not change the input hole. |
+| `pointer` | enabled for target + card, non-center | `false` or `TourPointerOptions`. |
+| `dim` | `true` when target or card | `false` removes the dimmer/input shield and forces passthrough if a blocker was inferred. |
+| `showControls` | `true` when card | Hides Back/Next/Skip/progress. Ensure the step has another advance path (`keyboard: "tour"`, target press, or auto-advance). |
+| `backdrop` | theme default | `TourGraphic` or `false` to disable the theme backdrop for this step. |
+| `cardBackground` | theme default | `TourGraphic` or `false` to disable the theme card background. |
+| `media` | none | Illustration above the Markdown. |
+| `camera` | tour default | Per-step `mode`, `margin`, `animate`, and `durationMs` overrides. |
+| `keyboard` | `"auto"` | `"auto"`, `"tour"`, `"game"`, or `"none"`. |
+| `onEnter` | none | Step entry callback; runs before `TourOptions.onStepEnter`. |
+| `onLeave` | none | Step leave callback; runs before `TourOptions.onStepLeave`. |
+
+#### `TourOptions`
+
+| Field | Default | Notes |
+|---|---|---|
+| `steps` | required | Ordered authored steps. |
+| `assets` | `{}` | `InlineImageMap` used by Markdown inline images and `{ asset }` graphics. |
+| `theme` | built-in theme | See the theme table above. |
+| `pause` | `false` | Pause the game for the whole tour. Interactive steps usually need this off. |
+| `camera` | built-in camera defaults | Tour camera defaults plus `exitPosition`/`exitFollow`. |
+| `interaction` | inferred per step | Tour-wide default for steps that do not set `interaction`. |
+| `keyboard` | `"auto"` | Tour-wide default for steps that do not set `keyboard`. |
+| `closeOnEscape` | `true` | Capture Escape before the canvas and skip the tour. `false` does not consume Escape; the game receives it only if focus is on the game/canvas. |
+| `onStart` | none | Tour started. |
+| `onStepEnter` | none | Step entered: `(step, authoredIndex)`. |
+| `onStepLeave` | none | Step left: `(step, authoredIndex)`. |
+| `onTargetMissing` | none | Target missing and step marked skipped: `(step, authoredIndex)`. |
+| `onFinish` | none | Finished normally. |
+| `onSkip` | none | Skipped through Skip, Escape when `closeOnEscape` is enabled, or `skipTour()`. |
+
 ### Missing targets and empty steps
 
-Missing, invisible, or destroyed targets skip to the next step. Live, visible
-objects whose bounds are temporarily zero-size are retried for a few frames
-before being skipped. If no steps remain, the tour finishes normally. Steps with
-no useful target, content, camera action, or way to advance are also skipped.
+Missing, invisible, or destroyed targets are skipped in the direction of travel.
+Live, visible objects whose bounds are temporarily zero-size are retried for a
+few frames before being skipped. If no effective step remains forward, the tour
+finishes normally; Back with no previous effective step leaves the current step
+in place. Steps with no useful target, content, camera action, or way to advance
+are also skipped. Those structurally empty steps are skipped without
+`onTargetMissing`; that callback is only for target resolution failures.
 
 Back scans backward to the previous effective step instead of re-entering the
 current step. `TourViewState.stepCount` remains the authored count;
@@ -2389,15 +2717,35 @@ navigation reaches it, so the effective denominator can shrink. Once a step is
 skipped, it is not reinserted if its target appears later.
 
 `TourViewState` also exposes `tourId` and `stepKey` so hosts can key focus or UI
-state by tour/step identity. `TourController.refresh()` only affects an active
-controller and is ignored during a transition.
+state by tour/step identity. See [Callbacks](#callbacks) for callback ordering
+and transition-lock rules.
 
-Callbacks run under a transition lock. Same-controller `next()`, `previous()`,
-`goTo()`, and `refresh()` calls made from a callback while a transition is being
-committed are ignored; use session-level `startTour()`/`destroyTourSession()` or
-return from the callback. On terminal transitions, `onStepLeave` runs after the
-camera/pause cleanup and terminal state publication so a callback that starts a
-new tour cannot be overwritten by the old tour’s cleanup.
+### Common pitfalls
+
+- Start tours from `whenLoaded()` or another point where every target exists.
+  A missing target is skipped; a target that appears later does not reinsert the
+  skipped step.
+- Mount exactly one `TourOverlay` inside a positioned container that covers the
+  canvas content box. Mismatched metrics offset every spotlight and target hole.
+- `interaction: "target"` still uses the raw target rectangle for input. Use
+  `targetBounds: "hitbox"` when visible bounds and the clickable area differ.
+- Interactive steps usually need `pause: false`; pausing freezes the game logic
+  that may be expected to react.
+- `dim: false` removes the input shield and forces `passthrough`. Do not combine
+  it with `interaction: "blocked"` expecting the full-screen overlay to block the
+  game; the card still captures input over its own area.
+- `showControls: false` removes Back/Next/Skip/progress. Give the step a keyboard
+  advance path, target press, or `advanceOnCameraSettled`, or it will be skipped
+  as having no way to advance.
+- Call `refresh()` after reflow or target movement when the overlay should update
+  immediately. It re-resolves the current target; it does not jump to a new step.
+- Starting a new tour replaces the old one. Dispose of the old controller or
+  fetch the current controller with `getActiveTourController()`.
+- With `keyboard: "game"`, the game only receives keys while the canvas has
+  focus. `keyboard: "tour"` focuses the card. `closeOnEscape: false` does not
+  consume Escape, but it does not move focus to the canvas either.
+- Markdown is trusted developer content, but raw HTML is escaped and URLs are
+  allowlisted. Do not rely on arbitrary HTML or JavaScript URLs.
 
 ### Limitations
 

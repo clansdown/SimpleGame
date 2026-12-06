@@ -1,7 +1,12 @@
 import type { GameObject } from "../gameclasses";
 import type { InlineImageMap } from "../inline-images";
 
-/** Lifecycle state of a tour. */
+/**
+ * Lifecycle state of a tour.
+ *
+ * `finished` and `skipped` are terminal states. `replaced` and `destroyed` are
+ * teardown states.
+ */
 export type TourStatus =
     | "idle"
     | "active"
@@ -111,116 +116,193 @@ export type TourGraphicSource =
 
 /** Image or background graphic supplied by the game. */
 export type TourGraphic = {
+    /** URL, image element, or named inline asset. */
     source: TourGraphicSource;
+    /** Accessible alternative text. */
     alt?: string;
+    /** How the image fills its slot. Defaults to the slot's fit. */
     fit?: "cover" | "contain" | "fill";
+    /** CSS object-position value for cropping. */
     position?: string;
+    /** Opacity in the range 0..1. */
     opacity?: number;
+    /** Explicit display width in CSS pixels. */
     width?: number;
+    /** Explicit display height in CSS pixels. */
     height?: number;
 };
 
 /** Target highlight configuration. */
 export type TourHighlightOptions = {
+    /** Decorative ring shape. Defaults to `"roundedRect"`. */
     shape?: TourHighlightShape;
+    /** Ring padding; does not change the spotlight/input hole. */
     padding?: number;
+    /** Rounded-rectangle radius. */
     radius?: number;
+    /** Ring stroke color. Defaults to the theme ring color. */
     color?: string;
+    /** Ring stroke width. Defaults to the theme ring width. */
     width?: number;
+    /** Add a glow effect. Defaults to `true`. */
     glow?: boolean;
+    /** Animate the ring; suppressed by reduced motion. Defaults to `true`. */
     pulse?: boolean;
 };
 
 /** Target pointer configuration. */
 export type TourPointerOptions = {
+    /** Pointer shape. Defaults to `"arrow"`. */
     style?: TourPointerStyle;
+    /** Pointer color. Defaults to the theme pointer color. */
     color?: string;
+    /** Stroke width. */
     width?: number;
+    /** Pointer size. Defaults to the theme pointer size. */
     size?: number;
 };
 
 /** Per-step camera options. */
 export type TourStepCameraOptions = {
+    /** Camera mode. Defaults to the tour camera mode, then `"reveal"`. */
     mode?: TourCameraMode;
+    /** Board-space margin around the target. Defaults to `48`. */
     margin?: number;
+    /** Animate the reveal. Defaults to `true`; reduced motion forces false. */
     animate?: boolean;
+    /** Reveal duration in milliseconds. Defaults to `320`; reduced motion forces 0. */
     durationMs?: number;
 };
 
 /** Tour-wide camera options. */
 export type TourCameraOptions = TourStepCameraOptions & {
+    /** Camera position policy at exit. Defaults to `"leave"`. */
     exitPosition?: TourCameraExitPosition;
+    /** Player-follow policy at exit. Defaults to `"restore"`. */
     exitFollow?: TourCameraExitFollow;
 };
 
 /** Visual defaults for a tour. */
 export type TourTheme = {
+    /** Accent used by ring/pointer defaults. */
     accentColor?: string;
+    /** Backdrop dim layer. */
     dimColor?: string;
+    /** Card surface when no card background image is set. */
     cardBackgroundColor?: string;
+    /** Primary card text. */
     cardTextColor?: string;
+    /** Secondary/muted card text. */
     cardMutedTextColor?: string;
+    /** Card border color. */
     cardBorderColor?: string;
+    /** Card corner radius. */
     cardRadius?: number;
+    /** Maximum card width; clamped to at least 240. */
     cardMaxWidth?: number;
+    /** Card inner padding. */
     cardPadding?: number;
+    /** Card box shadow. */
     cardShadow?: string;
+    /** Card body font. */
     fontFamily?: string;
+    /** Card heading font; defaults to `fontFamily` when that is set. */
     headingFontFamily?: string;
+    /** Decorative target ring color. */
     ringColor?: string;
+    /** Decorative target ring width. */
     ringWidth?: number;
+    /** Card pointer color. */
     pointerColor?: string;
+    /** Card pointer size. */
     pointerSize?: number;
+    /** Motion duration in milliseconds; capped at 2000. */
     motionDurationMs?: number;
+    /** Show effective-step progress when controls are visible. Defaults to true. */
     showProgress?: boolean;
+    /** Default full-screen backdrop graphic. */
     backdrop?: TourGraphic | null;
+    /** Default card background graphic. */
     cardBackground?: TourGraphic | null;
 };
 
 /** One developer-authored tour step. */
 export type TourStep = {
+    /** Author-chosen stable identity. Runtime identity is `TourViewState.stepKey`. */
     id?: string;
+    /** GameObject, rectangle, or resolver. Omit only for a card-only step. */
     target?: TourTarget;
+    /** Bounds used for objects. Defaults to `"visual"`. */
     targetBounds?: TourTargetBoundsMode;
 
+    /** Trusted card Markdown. A non-empty value or media creates a card. */
     markdown?: string;
+    /** Preferred card placement. Defaults to `"auto"`. */
     placement?: TourPlacement;
+    /** Input arbitration. Overrides the tour default, then infers from content. */
     interaction?: TourInteractionMode;
+    /** Advance after a click inside the target. Defaults to true for non-blocked target steps. */
     advanceOnTargetPress?: boolean;
+    /** Advance when the step's camera reveal settles. Defaults to false. */
     advanceOnCameraSettled?: boolean;
 
+    /** Decorative ring options, or false to disable. */
     highlight?: false | TourHighlightOptions;
+    /** Card pointer options, or false to disable. */
     pointer?: false | TourPointerOptions;
+    /** Dim the world behind the overlay. Defaults to true for target/card steps. */
     dim?: boolean;
+    /** Show Back/Next/Skip/progress. Defaults to true when a card exists. */
     showControls?: boolean;
 
+    /** Full-screen backdrop graphic, or false to disable the theme default. */
     backdrop?: TourGraphic | false;
+    /** Card background graphic, or false to disable the theme default. */
     cardBackground?: TourGraphic | false;
+    /** Illustration above the Markdown. */
     media?: TourGraphic;
 
+    /** Per-step camera overrides. */
     camera?: TourStepCameraOptions;
+    /** Keyboard focus policy. Defaults to the tour default, then `"auto"`. */
     keyboard?: TourKeyboardMode;
 
+    /** Step entry callback; runs before `TourOptions.onStepEnter`. */
     onEnter?: () => void;
+    /** Step leave callback; runs before `TourOptions.onStepLeave`. */
     onLeave?: () => void;
 };
 
 /** Developer-facing tour configuration. */
 export type TourOptions = {
+    /** Ordered authored steps. */
     steps: TourStep[];
+    /** Assets used by Markdown inline images and `{ asset }` graphics. */
     assets?: InlineImageMap;
+    /** Visual defaults. */
     theme?: TourTheme;
+    /** Pause the game for the whole tour. Defaults to false. */
     pause?: boolean;
+    /** Tour-wide camera defaults and exit policy. */
     camera?: TourCameraOptions;
+    /** Default interaction for steps that do not set one. */
     interaction?: TourInteractionMode;
+    /** Default keyboard policy for steps that do not set one. */
     keyboard?: TourKeyboardMode;
+    /** Capture Escape before the canvas and skip. Defaults to true. */
     closeOnEscape?: boolean;
 
+    /** Tour started, before the first step is selected. */
     onStart?: () => void;
+    /** Step entered; `index` is the authored step index. */
     onStepEnter?: (step: TourStep, index: number) => void;
+    /** Step left; `index` is the authored step index. */
     onStepLeave?: (step: TourStep, index: number) => void;
+    /** Target missing and step marked skipped; `index` is authored. */
     onTargetMissing?: (step: TourStep, index: number) => void;
+    /** Finished normally. */
     onFinish?: () => void;
+    /** Skipped through Skip, Escape when enabled, or `skipTour()`. */
     onSkip?: () => void;
 };
 
@@ -317,26 +399,36 @@ export type TourResolvedStep = {
     theme: ResolvedTourTheme;
 };
 
-/** State published to the overlay. */
+/** State published to the overlay and host subscriptions. */
 export type TourViewState = {
+    /** Session identity; changes when a new tour starts. */
     tourId: number;
+    /** Current lifecycle status. */
     status: TourStatus;
-    /** Authored step index, used for callbacks and diagnostics. */
+    /** Zero-based authored step index; last index when no step is attached. */
     stepIndex: number;
-    /** Zero-based position in the currently effective step list. */
+    /** Zero-based effective position, or -1 when no step is attached. */
     stepPosition: number;
     /** Authored step count, retained for API compatibility. */
     stepCount: number;
-    /** Number of currently eligible, not-yet-skipped steps. */
+    /** Currently eligible, not-yet-skipped step count. */
     effectiveStepCount: number;
-    /** Stable identity for the attached step, or an empty string. */
+    /** Stable identity for the attached entry; empty when no step is attached. */
     stepKey: string;
+    /** Resolved step snapshot. Treat as read-only. */
     step: TourResolvedStep | null;
+    /** Current target rectangle in canvas pixels. */
     targetScreenRect: TourRect | null;
+    /** Current target rectangle in board units. */
     targetBoardRect: TourRect | null;
+    /** Whether Back has an effective previous step. */
     canGoBack: boolean;
+    /** Whether the controller is active. Next/Finish uses effectiveStepCount. */
     canGoNext: boolean;
+    /** Effective progress in 0..1, or 0 without a step. */
     progress: number;
+    /** Whether the engine's click-to-begin/loading phase has completed. */
     gameStarted: boolean;
+    /** Resolved close-on-Escape policy. */
     closeOnEscape: boolean;
 };

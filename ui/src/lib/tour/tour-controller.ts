@@ -321,6 +321,9 @@ export class TourController {
     /**
      * Tears down the tour without invoking finish/skip callbacks.
      *
+     * Step leave callbacks still run for the attached step. Prefer
+     * `destroyTourSession()` for host teardown.
+     *
      * @param reason - Destruction reason
      */
     destroy(reason: "destroyed" | "replaced" = "destroyed"): void {
