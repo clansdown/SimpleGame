@@ -1,6 +1,7 @@
 import { gameObjects, enemies, collisionActions, CollisionAction, boardWidth, boardHeight, players, projectiles, items } from "./simplegame";
 import { dotProduct, type Position2D, type vec2 } from "./util";
 import { TextEffectState, drawTextRunWithEffects, resolveTextEffects, type TextLabelEffectOptions } from "./text-effects";
+import { loadInlineImageMap, type InlineImageDef, type InlineImageMap } from "./inline-images";
 
 export type {
     TextEffectOptions,
@@ -10,6 +11,8 @@ export type {
     TextGlowOptions,
     TextBackgroundOptions,
 } from "./text-effects";
+
+export type { InlineImageDef, InlineImageMap } from "./inline-images";
 
 /**
  * Options for circular/orbital movement via GameObject.circleAround().
@@ -2117,14 +2120,6 @@ function parseInlineText(text: string): ParsedSegment[] {
     return segments;
 }
 
-export interface InlineImageDef {
-    image: HTMLImageElement | string;
-    width: number;
-    height: number;
-}
-
-export type InlineImageMap = Record<string, InlineImageDef>;
-
 type MeasuredTextSegment =
     | {
         type: "text";
@@ -2147,8 +2142,6 @@ type TextMeasurement = {
     fontHeight: number;
     segments: MeasuredTextSegment[];
 };
-
-const TRANSPARENT_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 let textMeasurementCanvas: HTMLCanvasElement | null = null;
 let textMeasurementContext: CanvasRenderingContext2D | null = null;
@@ -2383,20 +2376,9 @@ export class Text extends GameObject {
 
     setInlineImages(images: InlineImageMap, options?: LayoutInvalidationOptions): void {
         this.applyLayoutMutation(() => {
-            for (const name in images) {
-                const def = images[name];
-                if (typeof def.image === "string") {
-                    const img = new Image();
-                    const url = def.image;
-                    img.onload = () => { def.image = img; };
-                    img.onerror = () => {
-                        console.error(`[Text] Failed to load inline image "${url}"`);
-                        img.src = TRANSPARENT_GIF;
-                        def.image = img;
-                    };
-                    img.src = url;
-                }
-            }
+            loadInlineImageMap(images, (name, url) => {
+                console.error(`[Text] Failed to load inline image "${url}"`);
+            });
             this.inlineImages = images;
         }, options);
         this.measurementCache = undefined;

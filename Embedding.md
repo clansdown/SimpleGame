@@ -302,6 +302,8 @@ nulled or disposed.
 | `setBoardSize(width, height)` | function | Set the virtual world size. |
 | `setSize(width, height)` | function | Alias for `setBoardSize`. |
 | `setCameraFollowsPlayer(follows)` | function | Toggle camera tracking. |
+| `getCameraFollowsPlayer()` | function | Returns whether camera tracking is currently enabled. |
+| `isGameStarted()` | function | Returns `true` once the click-to-begin screen and asset loading have completed. |
 | `setCameraPosition(centerX, centerY)` | function | Centre the viewport on board coordinates. Clamped to board edges. Disable `setCameraFollowsPlayer` first to keep control. |
 | `setViewportSize(width, height)` | function | Set canvas resolution and base viewport size (board units at 1× zoom). Also sets the viewport aspect ratio. Re-clamps camera. |
 | `setBoardPanEnabled(enabled)` | function | Allow left-click/touch drag on empty space to pan the viewport (default `false`). Opt-in. Caller should also disable `setCameraFollowsPlayer`. |
@@ -331,9 +333,13 @@ nulled or disposed.
 | `pauseGame()` / `resumeGame()` | function | Programmatic pause/resume. `pauseGame()` repaints after pause callbacks and is a no-op before the game has started. |
 | `togglePause()` | function | Toggle pause state. |
 | `isPaused()` | function | Returns `boolean` — `true` if the game is paused. |
+| `getPauseSequence()` | function | Returns a monotonically increasing sequence for actual pause/resume transitions. No-op requests do not change it. |
 | `redraw()` | function | Synchronously repaint the current frame. Works while paused; no-op before the game has started. |
 | `onKeyDown(key, fn)` / `onKeyUp(key, fn)` | function | Keyboard input hooks. |
 | `onMouseClick(button, fn)` | function | **Global** mouse click fallback. Fires when no matching object (by z-order targeting) has an `onClick` handler and mouseup occurs within 600ms of mousedown. The handler receives `(event, x, y)` in board coordinates. For per-object clicks, use `obj.onClick()` instead — see [Z-Order](#z-order) for how the topmost handler-owning object is selected. |
+| `onCanvasClick(fn)` | function | Observe every click the engine recognizes, including clicks handled by an object. Runs after object/global click handling and skips drags and board pans. The callback receives `CanvasClickInfo` with canvas-pixel and board coordinates. Returns an unsubscribe function. |
+| `cancelCanvasPointerState(button?)` | function | Cancels a mouse press whose release was captured outside the canvas. Runs the owner’s non-click `onMouseUp` and drag-end handlers, clears pressed/tooltip state, and stops board panning. Does not emit a click or call `onMouseClick`/`onCanvasClick`. |
+| `CanvasClickInfo` | type | `{ button, screenX, screenY, boardX, boardY, handledByObject, event }` — click information passed to `onCanvasClick()`. |
 | `onButtonDown(btn, fn)` | function | ⚠️ Not yet implemented — no-op stub. |
 | `onButtonUp(btn, fn)` | function | ⚠️ Not yet implemented — no-op stub. |
 | `afterDraw(fn)` | function | Registers a callback that runs after all board objects are drawn each frame. Receives `(ctx, offsetX, offsetY)` in board coordinates. Runs inside the zoom transform and **before** HUD objects, so HUD elements render on top of `afterDraw` overlays. |
@@ -359,7 +365,7 @@ nulled or disposed.
 | `ProjectileClass` / `Projectile` | class | Projectile object. Has `alignToTravel` (default `true`) which recalculates facing direction from actual movement each frame. |
 | `ItemClass` / `Item` | class | Collectible / neutral object. |
 | `EffectClass` / `Effect` | class | Visual effect (animated, auto-destroy). |
-| `TextClass` / `Text` | class | Text overlay with highlight, drop shadow, alignment, and inline image support (`{img:name}` syntax). Fields: `size` (px), `foreground` (colour). |
+| `TextClass` / `Text` | class | Text overlay with alignment, inline image support (`{img:name}` syntax), and paint-only text effects (background, shadow, outline, glow). Fields: `size` (px), `foreground` (colour). |
 | `createText(text, pos, inlineImages?)` | function | Convenience factory — returns `textClass.spawnAt(text, pos, inlineImages)`. |
 | `InlineImageDef` | interface | `{ image: HTMLImageElement \| string, width: number, height: number }` — inline image definition. |
 | `InlineImageMap` | type | `Record<string, InlineImageDef>` — map of identifiers to inline image definitions. |
@@ -408,6 +414,25 @@ nulled or disposed.
 | `ScrollablePage` | Board-space scrollable page with top/bottom/left/right regions and `setContentHeight()` / `scroll()`. |
 | `HudLayout` | Viewport-relative HUD border layout with `top`, `bottom`, `left`, `right`, and free-form `center` regions. See `hud-layout.ts`. |
 | `ScrollablePage` | Scrollable page container with `scrollOffset`, `scrollbar`, `setContentHeight()`, `scroll(delta)`. |
+
+### Tours (`tour/`)
+
+| Export | Kind | Description |
+|---|---|---|
+| `startTour(options)` | function | Start a guided tour, replacing any active tour. Returns a `TourController`. |
+| `TourOverlay` | Svelte component | Full-screen DOM/SVG tour layer. Mount it inside a positioned container that covers the canvas. |
+| `TourController` | class | Controls `next()`, `previous()`, `goTo()`, `skip()`, `finish()`, `destroy()`, and `refresh()`. |
+| `TourOptions` | type | Tour steps, Markdown assets, theme, pause, camera, interaction/keyboard defaults, and callbacks. |
+| `TourStep` | type | One target, Markdown card, interaction mode, keyboard focus, highlight/pointer options, graphics, camera, and callbacks. |
+| `TourKeyboardMode` | type | `"auto"`, `"tour"`, `"game"`, or `"none"`. |
+| `TourTarget` | type | `GameObject`, screen rectangle, board rectangle, or custom resolver. |
+| `TourTheme` | type | Colors, card styling, typography, progress, ring/pointer styling, and default backdrop/card graphics. |
+| `TourGraphic` | type | Image source, fit, position, opacity, and optional dimensions for card/backdrop/media slots. |
+| `TourGraphicSource` | type | URL string, `HTMLImageElement`, or `{ asset: name }` resolved through `InlineImageMap`. |
+| `TourHighlightOptions` | type | Decorative ring shape, padding, radius, color, width, glow, and pulse. The spotlight/input hole itself follows the target rectangle. |
+| `TourPointerOptions` | type | Arrow/line/chevron style, color, width, and size. |
+| `TourInteractionMode` | type | `"blocked"`, `"target"`, or `"passthrough"`. |
+| `TourViewState` | type | Read-only state exposed by `activeTourState`, including `tourId`, `stepKey`, authored `stepIndex`/`stepCount`, effective `stepPosition`/`effectiveStepCount`, and target geometry. |
 
 ---
 
@@ -2133,3 +2158,263 @@ the defined width — no visual jump when the image loads.
 | `setInlineImages(images, options?)` | Provide `InlineImageMap` for `{img:name}` syntax. |
 
 Layout invalidation options are `"auto"` (default), `"always"`, or `"never"`.
+
+---
+
+## Guided Tours
+
+A tour is an ordered list of steps that spotlight or point at game components,
+show Markdown callout cards, and optionally let the player press the highlighted
+target to advance.
+
+The standard `App.svelte` mounts the overlay next to the canvas. If you embed
+SimpleGame elsewhere, place the overlay in a positioned container that exactly
+covers the canvas:
+
+```svelte
+<script lang="ts">
+    import TourOverlay from "./lib/tour/tour-overlay.svelte";
+</script>
+
+<div class="canvas" style="position: relative; width: 100%; height: 100%;">
+    <canvas bind:this={canvas} style="display: block; width: 100%; height: 100%;"></canvas>
+    <TourOverlay {canvas} />
+</div>
+```
+
+Start a tour after the targets exist, normally from `whenLoaded()`:
+
+```typescript
+import { startTour } from "./lib/tour/tour-session";
+
+whenLoaded(() => {
+    startTour({
+        pause: false,
+        theme: {
+            accentColor: "#66aaff",
+        },
+        steps: [
+            {
+                target: player,
+                markdown: "## Move\nUse **WASD** or the arrow keys.",
+            },
+            {
+                target: fireButton,
+                markdown: "Press **Fire** to shoot. {img:fireIcon}",
+                interaction: "target",
+            },
+            {
+                target: { kind: "boardRect", rect: { x: 0, y: 0, width: 1000, height: 1000 } },
+                markdown: "",
+                highlight: false,
+                pointer: false,
+                dim: false,
+                showControls: false,
+                interaction: "passthrough",
+                advanceOnTargetPress: false,
+                advanceOnCameraSettled: true,
+            },
+        ],
+    });
+});
+```
+
+### Targets
+
+`TourStep.target` accepts:
+
+- a `GameObject` directly — buttons, sprites, text, and layout containers;
+- `{ kind: "screenRect", rect }` in canvas pixels;
+- `{ kind: "boardRect", rect }` in board units;
+- `{ kind: "resolver", space, resolve() }` for custom dynamic geometry.
+
+Object targets use visual bounds by default. Set `targetBounds: "hitbox"` to
+use the object's hitbox instead. Invisible or destroyed targets are skipped.
+A live, visible object whose bounds are temporarily zero-size is retried for a
+few frames on entry and while it is the current step, allowing layout and
+measurement to settle. Resolver targets that return `null` are treated as
+missing; resolver authors should return a non-null rectangle whenever the target
+should be shown.
+
+### Interaction and target press
+
+`interaction` controls input arbitration:
+
+- `"blocked"` — the overlay blocks the canvas; only the card controls work.
+- `"target"` — the target is a real click-through hole; the rest is blocked.
+- `"passthrough"` — only the card/controls capture input; the game remains
+  interactive.
+
+Target press advancement is enabled by default for any step with a target and
+a non-blocked interaction. The game receives and processes the click normally;
+the tour advances afterwards. Set `advanceOnTargetPress: false` to keep the
+target interactive without advancing.
+
+The spotlight/input hole uses the target's raw rectangle. `highlight.shape` and
+`highlight.padding` style the decorative ring; they do not change the press
+region. `"blocked"` renders a solid dimmer with no hole.
+
+Target press uses the visual target rectangle by default. If a target's visible
+bounds are larger than its game hitbox, set `targetBounds: "hitbox"` for exact
+press alignment.
+
+`dim: false` removes the dimmer and input shield. This is useful for a final
+camera-only step.
+
+Before the engine's click-to-begin screen has been dismissed, the overlay is
+visible but non-interactive so the begin click always reaches the canvas.
+
+If a press begins on the canvas and its release is captured by the dimmer or
+card, the tour asks the engine to cancel the press. The game does not receive a
+synthetic click, and pressed buttons/tooltips/drags are released.
+
+### Keyboard focus
+
+`keyboard` selects where focus lives for a step:
+
+- `"auto"` — `"game"` for a non-blocked target step, otherwise `"tour"`.
+- `"tour"` — focus the card; Enter/Right advance it when possible.
+- `"game"` — focus the canvas so WASD/arrow game input works.
+- `"none"` — do not change focus.
+
+Use `keyboard: "game"` for a targetless step that teaches keyboard controls.
+`TourOptions.keyboard` supplies the tour-wide default and `TourStep.keyboard`
+overrides it.
+
+Focus is tracked by tour/step identity rather than numeric index. On finish,
+skip, replacement teardown, or overlay teardown, the tour restores the original
+focus target if it is still valid and outside the overlay; otherwise it focuses
+the canvas. Clicking the dimmer refocuses the current step according to its
+keyboard mode instead of leaving focus on `body`. A terminal callback that
+deliberately moves focus elsewhere is not overridden.
+
+### Camera
+
+Board targets use `camera.mode: "reveal"` by default. The camera moves until the
+entire target is visible with a margin. If the target is too large to fit, its
+top-left is aligned with the viewport margin and the rest may clip.
+
+HUD targets never move the camera. When the user prefers reduced motion, the
+camera applies the reveal without an animation tween.
+
+The camera snapshot is captured when the tour starts. Player-follow is disabled
+when the first camera reveal override is activated, even if the target is
+already framed. Exit restoration applies only if the tour actually activated a
+camera override; tours with only HUD/screen targets do not move or restore the
+camera.
+
+Camera exit defaults:
+
+- `camera.exitPosition: "leave"` — keep the final camera position;
+- `camera.exitFollow: "restore"` — restore the pre-tour follow mode.
+
+A persistent final shot should set `camera.exitFollow: "leave"` or end while
+the game is paused. Camera exit restores position/follow, not zoom level.
+
+### Pause
+
+Pausing is off by default. Set `pause: true` to pause for the whole tour. The
+tour never resumes a game that was already paused before it started, and it
+will not resume a pause that was replaced by an external pause during the tour.
+Pausing freezes game simulation, so interactive steps that need the game to
+react should leave pausing off.
+
+`closeOnEscape` defaults to `true`. When true, the tour captures Escape before
+the canvas and the game does not receive it. Set it to `false` if the game needs
+Escape while a tour is active; the tour then leaves Escape entirely to the game.
+The Skip button remains available.
+
+### Markdown and images
+
+Card content is trusted developer Markdown. It supports headings, paragraphs,
+newlines, flat lists, blockquotes, fenced code, horizontal rules, simple GFM
+tables, emphasis, strikethrough, links, inline code, and images. Nested lists,
+ordered-list start values, and formatted link labels are not supported. Raw HTML
+is escaped.
+
+Links allow relative URLs, anchors, `http:`, `https:`, `mailto:`, and `tel:`.
+Images additionally allow safe image `data:` URLs. Unsupported URLs render
+without a link or image source.
+
+Inline images use the same asset definitions and `{img:name}` syntax as `Text`:
+
+```typescript
+const assets = {
+    fireIcon: { image: "fire.png", width: 20, height: 20 },
+};
+
+startTour({
+    assets,
+    steps: [{
+        target: fireButton,
+        markdown: "Press **Fire** {img:fireIcon} to shoot.",
+    }],
+});
+```
+
+Standard Markdown image syntax is also rendered for developer-supplied URLs.
+Inline image definitions with missing or non-positive dimensions fall back to
+the image's intrinsic size instead of a 1×1 box.
+
+### Graphics and theme
+
+`TourStep` graphics:
+
+- `media` — illustration above the Markdown;
+- `cardBackground` — image behind the card content;
+- `backdrop` — full-screen image behind the dimmer, masked around the target
+  when a target is spotlighted;
+- `false` on `backdrop`/`cardBackground` disables the theme default for that
+  step.
+
+`TourGraphic.source` accepts a URL string, `HTMLImageElement`, or
+`{ asset: name }` resolved through the tour's `InlineImageMap`. `fit`,
+`position`, `opacity`, `width`, and `height` are optional.
+
+The theme controls accent/dim colors, card surface, typography, radius, shadow,
+ring/pointer styling, motion duration, and progress visibility.
+
+### Missing targets and empty steps
+
+Missing, invisible, or destroyed targets skip to the next step. Live, visible
+objects whose bounds are temporarily zero-size are retried for a few frames
+before being skipped. If no steps remain, the tour finishes normally. Steps with
+no useful target, content, camera action, or way to advance are also skipped.
+
+Back scans backward to the previous effective step instead of re-entering the
+current step. `TourViewState.stepCount` remains the authored count;
+`effectiveStepCount` and `stepPosition` drive card labels, progress, Back, and
+the Next/Finish label. A future target that is missing is not known until
+navigation reaches it, so the effective denominator can shrink. Once a step is
+skipped, it is not reinserted if its target appears later.
+
+`TourViewState` also exposes `tourId` and `stepKey` so hosts can key focus or UI
+state by tour/step identity. `TourController.refresh()` only affects an active
+controller and is ignored during a transition.
+
+Callbacks run under a transition lock. Same-controller `next()`, `previous()`,
+`goTo()`, and `refresh()` calls made from a callback while a transition is being
+committed are ignored; use session-level `startTour()`/`destroyTourSession()` or
+return from the callback. On terminal transitions, `onStepLeave` runs after the
+camera/pause cleanup and terminal state publication so a callback that starts a
+new tour cannot be overwritten by the old tour’s cleanup.
+
+### Limitations
+
+- One tour is active at a time.
+- Tours are developer-authored; there is no persistence or “seen it already”
+  storage.
+- Target interaction assumes the default input mapping. Custom
+  `setInputTransform()` mappings can misalign the click-through hole.
+- Target interaction is intended for presses. Presses whose release is captured
+  by the overlay are cancelled cleanly, but a release outside the browser window
+  without a matching pointer event may still require a window blur.
+- The camera reveal is a one-time move; moving targets are followed by the
+  overlay but not continuously tracked by the camera.
+- Camera exit restores position/follow, not zoom.
+- A pre-start backdrop may visually cover the engine’s “Click to Begin” text
+  even though input passes through.
+- Overlay metrics assume the overlay exactly covers the canvas content box.
+- The card is nonmodal; focus is managed but not trapped.
+- The overlay does not alter engine layout, measurement, hitboxes, or
+  collision behavior.

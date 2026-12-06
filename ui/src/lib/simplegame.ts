@@ -34,6 +34,17 @@ export type InputPoint = {
     y: number;
 };
 
+/** Information about a click that the engine recognized. */
+export type CanvasClickInfo = {
+    button: number;
+    screenX: number;
+    screenY: number;
+    boardX: number;
+    boardY: number;
+    handledByObject: boolean;
+    event: MouseEvent;
+};
+
 /** Maps raw client coordinates to canvas-local CSS coordinates. */
 export type InputTransform = (clientPoint: InputPoint) => InputPoint;
 
@@ -55,6 +66,7 @@ const onKeyDownMap = new Map<string, ()=>void>();
 const onKeyUpMap = new Map<string, ()=>void>();
 const keyEvents : KeyboardEvent[] = [];
 const onMouseClickMap = new Map<number, (event: MouseEvent, x: number, y: number) => void>();
+const canvasClickWork: Set<(info: CanvasClickInfo) => void> = new Set();
 const mouseDownTimes = new Map<string, number>();
 const mouseOwner = new Map<number, GameObject>();
 
@@ -96,6 +108,7 @@ let engineInitialized: boolean = false;
 let lastGameLoopTime : number;
 
 let gameLoopTimeout : number = -1;
+let pauseSequence : number = 0;
 let notAllClassesAreLoaded : boolean = true;
 /** True once the click-to-start screen and asset loading have both completed. */
 let gameHasStarted : boolean = false;
@@ -285,13 +298,26 @@ function handleMouseDown(button: number, key: string, event: MouseEvent, boardX:
     }
 }
 
-function handleMouseUp(button: number, key: string, event: MouseEvent, boardX: number, boardY: number) {
+type CanvasClickResult = {
+    handledByObject: boolean;
+};
+
+function handleMouseUp(
+    button: number,
+    key: string,
+    event: MouseEvent,
+    boardX: number,
+    boardY: number
+): CanvasClickResult | null {
     let initial = keyMap.get(key) == true;
     keyMap.set(key, false);
     let clickHandled = false;
+    let clickRecognized = false;
+    let ownerWasDragging = false;
     if (initial) {
         const owner = mouseOwner.get(button);
         if (owner) {
+            ownerWasDragging = owner.isDragging;
             mouseOwner.delete(button);
             const upHandler = owner.onMouseUpMap.get(button);
             if (upHandler) {
@@ -302,15 +328,41 @@ function handleMouseUp(button: number, key: string, event: MouseEvent, boardX: n
             if (clickHandler && !owner.isDragging) {
                 clickHandler(event);
                 clickHandled = true;
+                clickRecognized = true;
                 if (buttonDebugLevel >= 1) console.log(`[ButtonDebug] handleMouseUp: click obj=${owner.gameclass.name} button=${button}`);
             }
         }
         if (!clickHandled && !boardPanSuppressClick) {
             const now = Date.now();
             if ((now - (mouseDownTimes.get(key) || 0)) <= 600) {
+                if (!ownerWasDragging) {
+                    clickRecognized = true;
+                }
                 const callback = onMouseClickMap.get(button);
                 if (callback) callback(event, boardX, boardY);
             }
+        }
+    }
+
+    return clickRecognized
+        ? { handledByObject: clickHandled }
+        : null;
+}
+
+/**
+ * Emits a recognized canvas click to all registered observers.
+ *
+ * Listener failures are isolated so a broken observer cannot prevent normal
+ * input handling in other observers or the game.
+ *
+ * @param info - Recognized click information
+ */
+function emitCanvasClick(info: CanvasClickInfo): void {
+    for (const work of [...canvasClickWork]) {
+        try {
+            work(info);
+        } catch (error) {
+            console.error("[Input] Canvas click observer failed", error);
         }
     }
 }
@@ -854,6 +906,9 @@ function eventHandlerMouseUp(event : MouseEvent) {
     const point = clientToCanvasCss(event.clientX, event.clientY);
     const boardX = windowWidth * (point.x / canvas.clientWidth) + windowX;
     const boardY = windowHeight * (point.y / canvas.clientHeight) + windowY;
+    const screenX = canvas.width * (point.x / canvas.clientWidth);
+    const screenY = canvas.height * (point.y / canvas.clientHeight);
+    const recognizedClicks: CanvasClickInfo[] = [];
 
     // Board panning: end on left-button release, suppress click
     if (boardPanning && !(event.buttons & 1)) {
@@ -862,9 +917,48 @@ function eventHandlerMouseUp(event : MouseEvent) {
         canvas.style.cursor = boardPanCursorOriginal;
     }
 
-    if (!(event.buttons & 1)) handleMouseUp(0, 'mouse1', event, boardX, boardY);
-    if (!(event.buttons & 4)) handleMouseUp(1, 'mouse2', event, boardX, boardY);
-    if (!(event.buttons & 2)) handleMouseUp(2, 'mouse3', event, boardX, boardY);
+    if (!(event.buttons & 1)) {
+        const result = handleMouseUp(0, 'mouse1', event, boardX, boardY);
+        if (result) {
+            recognizedClicks.push({
+                button: 0,
+                screenX,
+                screenY,
+                boardX,
+                boardY,
+                handledByObject: result.handledByObject,
+                event,
+            });
+        }
+    }
+    if (!(event.buttons & 4)) {
+        const result = handleMouseUp(1, 'mouse2', event, boardX, boardY);
+        if (result) {
+            recognizedClicks.push({
+                button: 1,
+                screenX,
+                screenY,
+                boardX,
+                boardY,
+                handledByObject: result.handledByObject,
+                event,
+            });
+        }
+    }
+    if (!(event.buttons & 2)) {
+        const result = handleMouseUp(2, 'mouse3', event, boardX, boardY);
+        if (result) {
+            recognizedClicks.push({
+                button: 2,
+                screenX,
+                screenY,
+                boardX,
+                boardY,
+                handledByObject: result.handledByObject,
+                event,
+            });
+        }
+    }
 
     boardPanSuppressClick = false;
 
@@ -884,6 +978,10 @@ function eventHandlerMouseUp(event : MouseEvent) {
             dragTarget = null;
             dragButton = -1;
         }
+    }
+
+    for (const click of recognizedClicks) {
+        emitCanvasClick(click);
     }
 }
 
@@ -1443,6 +1541,7 @@ export function pauseGame(): void {
     if (gameLoopTimeout < 0) return;
     clearTimeout(gameLoopTimeout);
     gameLoopTimeout = -1;
+    pauseSequence++;
     for (const work of onPauseWork) work();
     redraw();
 }
@@ -1450,6 +1549,7 @@ export function pauseGame(): void {
 export function resumeGame(): void {
     if (!engineInitialized) return;
     if (gameLoopTimeout >= 0) return;
+    pauseSequence++;
     for (const work of onResumeWork) work();
     lastGameLoopTime = Date.now() - 1000 / ticksPerSecond;
     mainGameLoop();
@@ -1462,6 +1562,19 @@ export function togglePause(): void {
 
 export function isPaused(): boolean {
     return gameLoopTimeout < 0;
+}
+
+/**
+ * Returns a monotonically increasing sequence for actual pause/resume
+ * transitions.
+ *
+ * No-op pause/resume requests do not change the sequence. This lets callers
+ * detect whether a pause they owned was later replaced by an external pause.
+ *
+ * @returns Current pause sequence
+ */
+export function getPauseSequence(): number {
+    return pauseSequence;
 }
 
 /**
@@ -1580,6 +1693,24 @@ export function setCameraFollowsPlayer(follows : boolean) {
     cameraFollowsPlayer = follows;
 }
 
+/**
+ * Returns whether the camera is currently following the player.
+ *
+ * @returns `true` when camera-follow is enabled
+ */
+export function getCameraFollowsPlayer(): boolean {
+    return cameraFollowsPlayer;
+}
+
+/**
+ * Returns whether the click-to-start screen and asset loading have completed.
+ *
+ * @returns `true` once the normal game loop has started
+ */
+export function isGameStarted(): boolean {
+    return gameHasStarted;
+}
+
 export function onKeyDown(key : string, callback : ()=>void) {
     onKeyDownMap.set(key, callback);
 }
@@ -1590,6 +1721,114 @@ export function onKeyUp(key : string, callback : ()=>void) {
 
 export function onMouseClick(button: number, handler: (event: MouseEvent, x: number, y: number) => void) {
     onMouseClickMap.set(button, handler);
+}
+
+/**
+ * Registers a callback that observes every click the engine recognizes.
+ *
+ * The callback runs after the game's object click handler and after the
+ * global `onMouseClick()` fallback. It does not run for drags, board pans, or
+ * suppressed clicks. Touch taps are observed because the engine synthesizes
+ * mouse events for them.
+ *
+ * @param handler - Callback receiving the recognized click
+ * @returns A function that removes the observer
+ * @example
+ *   const stop = onCanvasClick((info) => {
+ *       console.log(info.screenX, info.screenY);
+ *   });
+ */
+export function onCanvasClick(
+    handler: (info: CanvasClickInfo) => void
+): () => void {
+    canvasClickWork.add(handler);
+    return () => {
+        canvasClickWork.delete(handler);
+    };
+}
+
+/**
+ * Returns the internal key-map name for a mouse button.
+ *
+ * @param button - Mouse button number
+ * @returns Internal key name
+ */
+function mouseKeyForButton(button: number): string {
+    if (button === 1) return "mouse2";
+    if (button === 2) return "mouse3";
+    return "mouse1";
+}
+
+/**
+ * Cancels a mouse press that began on the canvas but whose release was captured
+ * by DOM above the canvas.
+ *
+ * This mirrors the non-click cleanup half of a normal mouse release: the
+ * owner's `onMouseUp` handler and a matching drag-end handler run, but no
+ * click, global mouse-click callback, or canvas-click observer is invoked.
+ *
+ * @param button - Mouse button to cancel
+ * @param clientX - Optional client X coordinate for the synthetic release
+ * @param clientY - Optional client Y coordinate for the synthetic release
+ */
+export function cancelCanvasPointerState(
+    button: number = 0,
+    clientX?: number,
+    clientY?: number
+): void {
+    const key = mouseKeyForButton(button);
+    keyMap.set(key, false);
+    keyMapTimes.set(key, Date.now());
+    mouseDownTimes.delete(key);
+
+    const owner = mouseOwner.get(button);
+    mouseOwner.delete(button);
+
+    if (owner) {
+        const upHandler = owner.onMouseUpMap.get(button);
+        if (upHandler) {
+            try {
+                upHandler(new MouseEvent("mouseup", {
+                    button,
+                    buttons: 0,
+                    clientX: clientX ?? 0,
+                    clientY: clientY ?? 0,
+                }));
+            } catch (error) {
+                console.error("[Input] Pointer cancel mouseup handler failed", error);
+            }
+        }
+    }
+
+    if (dragButton === button) {
+        const target = dragTarget;
+        dragTarget = null;
+        dragCandidate = null;
+        dragButton = -1;
+        if (target) {
+            target.isDragging = false;
+            const dragEndHandler = target.onDragEndMap.get(button);
+            if (dragEndHandler) {
+                try {
+                    dragEndHandler();
+                } catch (error) {
+                    console.error("[Input] Pointer cancel drag-end handler failed", error);
+                }
+            }
+        }
+    }
+
+    if (button === 0 && boardPanning) {
+        boardPanning = false;
+        boardPanSuppressClick = false;
+        if (canvas) {
+            canvas.style.cursor = boardPanCursorOriginal;
+        }
+    }
+
+    if (isPaused()) {
+        redraw();
+    }
 }
 
 export function onButtonDown(button : number, callback : ()=>void) {
@@ -1947,6 +2186,7 @@ export function destroyEngine(): void {
     onKeyDownMap.clear();
     onKeyUpMap.clear();
     onMouseClickMap.clear();
+    canvasClickWork.clear();
 
     // Clear input state
     keyMap.clear();
@@ -1974,6 +2214,7 @@ export function destroyEngine(): void {
     notAllClassesAreLoaded = true;
     stillNeedInitialMouseClick = true;
     gameHasStarted = false;
+    pauseSequence = 0;
     buttonDebugLevel = 0;
     ticksPerSecond = 40;
     lastGameLoopTime = 0;
