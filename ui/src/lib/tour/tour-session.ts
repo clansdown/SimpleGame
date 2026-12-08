@@ -3,7 +3,11 @@ import {
     INITIAL_TOUR_VIEW_STATE,
     TourController,
 } from "./tour-controller";
-import type { TourOptions, TourViewState } from "./tour-types";
+import type {
+    TourEndOutcome,
+    TourOptions,
+    TourViewState,
+} from "./tour-types";
 
 const stateStore = writable<TourViewState>(INITIAL_TOUR_VIEW_STATE);
 let activeTour: TourController | null = null;
@@ -100,12 +104,22 @@ export function previousTourStep(): void {
 }
 
 /**
+ * Ends the active tour with the requested terminal outcome.
+ *
+ * @param outcome - `"finished"` invokes `onFinish`; `"skipped"` invokes
+ *                  `onSkip`
+ */
+export function endTour(outcome: TourEndOutcome): void {
+    activeTour?.end(outcome);
+}
+
+/**
  * Ends the active tour through its skip path, invoking `onSkip`.
  *
  * No-op when no tour is active.
  */
 export function skipTour(): void {
-    activeTour?.skip();
+    endTour("skipped");
 }
 
 /**
@@ -114,7 +128,7 @@ export function skipTour(): void {
  * No-op when no tour is active.
  */
 export function finishTour(): void {
-    activeTour?.finish();
+    endTour("finished");
 }
 
 /**

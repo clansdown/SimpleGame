@@ -6,9 +6,9 @@
     import {
         activeTourState,
         destroyTourSession,
+        endTour,
         nextTourStep,
         previousTourStep,
-        skipTour,
     } from "./tour-session";
     import { graphicToPreserveAspectRatio } from "./tour-graphic";
     import {
@@ -197,7 +197,7 @@
     }
 
     $: themeVariables = state.step
-        ? themeToCssVariables(state.step.theme)
+        ? themeToCssVariables(state.step.theme, state.step.controlsStyle)
         : "";
 
     $: targetCssRect = metrics && state.targetScreenRect
@@ -262,6 +262,20 @@
         (_value, index) => index
     );
 
+    $: hasForwardStep = state.stepPosition >= 0 &&
+        state.effectiveStepCount > state.stepPosition + 1;
+
+    $: isFinalStep = state.effectiveStepCount > 0 &&
+        state.stepPosition + 1 >= state.effectiveStepCount;
+
+    $: hasVisibleControls = state.step !== null &&
+        state.step.hasCard && (
+            (state.step.controls.back && state.canGoBack) ||
+            state.step.controls.next ||
+            (state.step.controls.skip && hasForwardStep) ||
+            (state.step.controls.progress && state.effectiveStepCount > 1)
+        );
+
     function graphicStyle(graphic: ResolvedTourGraphic): string {
         return `object-fit:${graphic.fit};object-position:${graphic.position};opacity:${graphic.opacity};`;
     }
@@ -281,14 +295,14 @@
     }
 
     function handleSkip(): void {
-        skipTour();
+        endTour("skipped");
     }
 
     function handleEscapeCapture(event: KeyboardEvent): void {
         if (!active || !state.closeOnEscape || event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
-        skipTour();
+        endTour("skipped");
     }
 
     function handleDimmerPointerDown(event: PointerEvent): void {
@@ -452,17 +466,17 @@
                     {/if}
                 </div>
 
-                {#if state.step.showControls}
+                {#if hasVisibleControls}
                     <div class="tour-controls">
-                        {#if state.canGoBack}
+                        {#if state.step.controls.back && state.canGoBack}
                             <button
                                 type="button"
-                                class="tour-button tour-button-ghost"
+                                class="tour-button tour-button-back tour-button-{state.step.controlsStyle.back.variant}"
                                 on:click={handleBack}
-                            >Back</button>
+                            >{state.step.controls.labels.back}</button>
                         {/if}
 
-                        {#if state.step.theme.showProgress && state.effectiveStepCount > 1}
+                        {#if state.step.controls.progress && state.effectiveStepCount > 1}
                             <div
                                 class="tour-progress"
                                 role="status"
@@ -483,17 +497,21 @@
                             </div>
                         {/if}
 
-                        <button
-                            type="button"
-                            class="tour-button tour-button-ghost"
-                            on:click={handleSkip}
-                        >Skip</button>
+                        {#if state.step.controls.skip && hasForwardStep}
+                            <button
+                                type="button"
+                                class="tour-button tour-button-skip tour-button-{state.step.controlsStyle.skip.variant}"
+                                on:click={handleSkip}
+                            >{state.step.controls.labels.skip}</button>
+                        {/if}
 
-                        <button
-                            type="button"
-                            class="tour-button tour-button-primary"
-                            on:click={handleNext}
-                        >{state.stepPosition + 1 >= state.effectiveStepCount ? "Finish" : "Next"}</button>
+                        {#if state.step.controls.next}
+                            <button
+                                type="button"
+                                class="tour-button tour-button-next tour-button-{state.step.controlsStyle.next.variant}"
+                                on:click={handleNext}
+                            >{isFinalStep ? state.step.controls.labels.finish : state.step.controls.labels.next}</button>
+                        {/if}
                     </div>
                 {/if}
             </div>
@@ -665,12 +683,72 @@
         border: 1px solid transparent;
         border-radius: 9px;
         padding: 7px 12px;
+        min-height: 28px;
         font: inherit;
         font-size: 13px;
         font-weight: 650;
         line-height: 1.2;
         cursor: pointer;
-        transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+
+    .tour-button-back {
+        color: var(--tour-back-fg);
+        background-color: var(--tour-back-bg);
+        border-color: var(--tour-back-border);
+        border-width: var(--tour-back-border-width);
+        border-radius: var(--tour-back-radius);
+        padding: var(--tour-back-padding-y) var(--tour-back-padding-x);
+        font-size: var(--tour-back-font-size);
+        font-weight: var(--tour-back-font-weight);
+        opacity: var(--tour-back-opacity);
+    }
+
+    .tour-button-skip {
+        color: var(--tour-skip-fg);
+        background-color: var(--tour-skip-bg);
+        border-color: var(--tour-skip-border);
+        border-width: var(--tour-skip-border-width);
+        border-radius: var(--tour-skip-radius);
+        padding: var(--tour-skip-padding-y) var(--tour-skip-padding-x);
+        font-size: var(--tour-skip-font-size);
+        font-weight: var(--tour-skip-font-weight);
+        opacity: var(--tour-skip-opacity);
+    }
+
+    .tour-button-next {
+        margin-left: auto;
+        color: var(--tour-next-fg);
+        background-color: var(--tour-next-bg);
+        border-color: var(--tour-next-border);
+        border-width: var(--tour-next-border-width);
+        border-radius: var(--tour-next-radius);
+        padding: var(--tour-next-padding-y) var(--tour-next-padding-x);
+        font-size: var(--tour-next-font-size);
+        font-weight: var(--tour-next-font-weight);
+        opacity: var(--tour-next-opacity);
+    }
+
+    .tour-button-back:hover {
+        color: var(--tour-back-hover-fg);
+        background-color: var(--tour-back-hover-bg);
+        border-color: var(--tour-back-hover-border);
+    }
+
+    .tour-button-skip:hover {
+        color: var(--tour-skip-hover-fg);
+        background-color: var(--tour-skip-hover-bg);
+        border-color: var(--tour-skip-hover-border);
+    }
+
+    .tour-button-next:hover {
+        color: var(--tour-next-hover-fg);
+        background-color: var(--tour-next-hover-bg);
+        border-color: var(--tour-next-hover-border);
+    }
+
+    .tour-button-primary:hover {
+        filter: brightness(1.08);
     }
 
     .tour-button:active {
@@ -680,27 +758,6 @@
     .tour-button:focus-visible {
         outline: 2px solid var(--tour-accent);
         outline-offset: 2px;
-    }
-
-    .tour-button-primary {
-        margin-left: auto;
-        color: #08111f;
-        background: var(--tour-accent);
-    }
-
-    .tour-button-primary:hover {
-        filter: brightness(1.08);
-    }
-
-    .tour-button-ghost {
-        color: var(--tour-card-muted);
-        background: transparent;
-        border-color: var(--tour-card-border);
-    }
-
-    .tour-button-ghost:hover {
-        color: var(--tour-card-fg);
-        background: rgba(255, 255, 255, 0.08);
     }
 
     .tour-markdown {

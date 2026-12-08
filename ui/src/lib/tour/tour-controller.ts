@@ -19,6 +19,7 @@ import {
     prefersReducedTourMotion,
     resolveTourCameraExitOptions,
     resolveTourCameraOptions,
+    resolveTourControlsStyle,
     resolveTourTheme,
 } from "./tour-theme";
 import { TourCameraController } from "./tour-camera";
@@ -27,9 +28,14 @@ import { tourRectContainsPoint } from "./tour-geometry";
 import type {
     ResolvedTourCameraExitOptions,
     ResolvedTourCameraOptions,
+    ResolvedTourControlLabels,
+    ResolvedTourControls,
+    ResolvedTourControlsTheme,
     ResolvedTourHighlight,
     ResolvedTourPointer,
     ResolvedTourTheme,
+    TourControlsOptions,
+    TourEndOutcome,
     TourInteractionMode,
     TourOptions,
     TourResolvedStep,
@@ -114,6 +120,13 @@ function safeCall(callback: (() => void) | undefined): void {
         console.error("[Tour] Callback failed", error);
     }
 }
+
+const DEFAULT_TOUR_CONTROL_LABELS: ResolvedTourControlLabels = {
+    back: "Back",
+    next: "Next",
+    finish: "Finish",
+    skip: "Skip",
+};
 
 /**
  * Owns one tour's step state, target resolution, camera, pause policy, and
@@ -305,17 +318,30 @@ export class TourController {
     }
 
     /**
+     * Ends the tour with the requested terminal outcome.
+     *
+     * No-op when the controller is not active, including after replacement,
+     * destruction, or a previous terminal transition.
+     *
+     * @param outcome - Terminal outcome
+     */
+    end(outcome: TourEndOutcome): void {
+        if (this.status !== "active") return;
+        this.finishWithStatus(outcome);
+    }
+
+    /**
      * Skips the rest of the tour.
      */
     skip(): void {
-        this.finishWithStatus("skipped");
+        this.end("skipped");
     }
 
     /**
      * Finishes the tour normally.
      */
     finish(): void {
-        this.finishWithStatus("finished");
+        this.end("finished");
     }
 
     /**
@@ -914,7 +940,10 @@ export class TourController {
             rect ? `${Math.round(rect.x * 10)}:${Math.round(rect.y * 10)}:${Math.round(rect.width * 10)}:${Math.round(rect.height * 10)}` : "",
             step?.markdownHtml ?? "",
             step?.hasCard ?? false,
-            step?.showControls ?? false,
+            step?.controls.back ?? false,
+            step?.controls.next ?? false,
+            step?.controls.skip ?? false,
+            step?.controls.progress ?? false,
             step?.keyboard ?? "",
             isGameStarted(),
             this.options.closeOnEscape ?? true,
@@ -1035,7 +1064,8 @@ export class TourController {
         }
         if (!target) advanceOnTargetPress = false;
 
-        const showControls = hasCard && (step.showControls ?? true);
+        const controls = this.resolveStepControls(step);
+        const controlsStyle = this.resolveStepControlsStyle(step);
         const camera = this.resolveStepCamera(step);
         const keyboard = this.resolveStepKeyboard(step, target, interaction);
 
@@ -1052,7 +1082,8 @@ export class TourController {
             advanceOnTargetPress,
             advanceOnCameraSettled: step.advanceOnCameraSettled ?? false,
             dim,
-            showControls,
+            controls,
+            controlsStyle,
             highlight: this.resolveHighlight(step, target !== null),
             pointer: this.resolvePointer(step, target !== null, hasCard, placement),
             backdrop: step.backdrop === false
@@ -1076,6 +1107,61 @@ export class TourController {
             keyboard,
             theme: this.theme,
         };
+    }
+
+    /**
+     * Resolves control visibility and labels for a step.
+     *
+     * @param step - Authored step
+     * @returns Resolved control options
+     */
+    private resolveStepControls(step: TourStep): ResolvedTourControls {
+        const tourLabels = this.options.controls === false
+            ? undefined
+            : this.options.controls?.labels;
+        const stepLabels = step.controls === false
+            ? undefined
+            : step.controls?.labels;
+        const labels: ResolvedTourControlLabels = {
+            ...DEFAULT_TOUR_CONTROL_LABELS,
+            ...tourLabels,
+            ...stepLabels,
+        };
+
+        if (this.options.controls === false || step.controls === false) {
+            return {
+                back: false,
+                next: false,
+                skip: false,
+                progress: false,
+                labels,
+            };
+        }
+
+        const tourControls: TourControlsOptions = this.options.controls ?? {};
+        const stepControls: TourControlsOptions = step.controls ?? {};
+
+        return {
+            back: stepControls.back ?? tourControls.back ?? true,
+            next: stepControls.next ?? tourControls.next ?? true,
+            skip: stepControls.skip ?? tourControls.skip ?? true,
+            progress: stepControls.progress ?? tourControls.progress ?? true,
+            labels,
+        };
+    }
+
+    /**
+     * Resolves control button styles for a step.
+     *
+     * @param step - Authored step
+     * @returns Resolved control styles
+     */
+    private resolveStepControlsStyle(step: TourStep): ResolvedTourControlsTheme {
+        return resolveTourControlsStyle(
+            this.theme.controls,
+            this.theme,
+            step.controlsStyle
+        );
     }
 
     /**
@@ -1195,11 +1281,11 @@ export class TourController {
     private isStepEffective(step: TourResolvedStep): boolean {
         if (step.target) {
             return step.hasCard &&
-                (step.showControls || step.keyboard === "tour") ||
+                (step.controls.next || step.keyboard === "tour") ||
                 step.advanceOnTargetPress ||
                 step.advanceOnCameraSettled;
         }
         return step.hasCard &&
-            (step.showControls || step.keyboard === "tour");
+            (step.controls.next || step.keyboard === "tour");
     }
 }

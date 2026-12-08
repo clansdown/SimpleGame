@@ -15,6 +15,9 @@ export type TourStatus =
     | "replaced"
     | "destroyed";
 
+/** Explicit terminal outcome requested by the developer. */
+export type TourEndOutcome = "finished" | "skipped";
+
 /** Coordinate space used by a target rectangle. */
 export type TourSpace = "screen" | "board";
 
@@ -182,6 +185,77 @@ export type TourCameraOptions = TourStepCameraOptions & {
     exitFollow?: TourCameraExitFollow;
 };
 
+/** Preset visual treatment for a tour control button. */
+export type TourButtonVariant = "primary" | "ghost" | "text";
+
+/** Visible text for each tour control button. */
+export type TourControlLabels = {
+    /** Back button text. */
+    back?: string;
+    /** Next button text when more effective steps remain. */
+    next?: string;
+    /** Next button text on the final effective step. */
+    finish?: string;
+    /** Skip button text. */
+    skip?: string;
+};
+
+/** Per-tour or per-step control visibility and labels. */
+export type TourControlsOptions = {
+    /** Show the Back button when a previous effective step exists. */
+    back?: boolean;
+    /** Show the Next/Finish button. */
+    next?: boolean;
+    /** Show the Skip button when a forward effective step exists. */
+    skip?: boolean;
+    /** Show effective-step progress. */
+    progress?: boolean;
+    /** Visible button labels. */
+    labels?: TourControlLabels;
+};
+
+/** Visual overrides for one tour control button. */
+export type TourButtonStyle = {
+    /** Preset to start from before applying explicit fields. */
+    variant?: TourButtonVariant;
+    /** Text color. */
+    color?: string;
+    /** Background color. */
+    backgroundColor?: string;
+    /** Border color. */
+    borderColor?: string;
+    /** Border width in CSS pixels. */
+    borderWidth?: number;
+    /** Corner radius in CSS pixels. */
+    borderRadius?: number;
+    /** Horizontal padding in CSS pixels. */
+    paddingX?: number;
+    /** Vertical padding in CSS pixels. */
+    paddingY?: number;
+    /** Font size in CSS pixels. */
+    fontSize?: number;
+    /** Font weight. */
+    fontWeight?: number;
+    /** Opacity in the range 0..1. */
+    opacity?: number;
+    /** Text color on hover. */
+    hoverColor?: string;
+    /** Background color on hover. */
+    hoverBackgroundColor?: string;
+    /** Border color on hover. */
+    hoverBorderColor?: string;
+};
+
+/** Tour-wide or per-step control button styles. */
+export type TourControlsTheme = {
+    /** Back button style. */
+    back?: TourButtonStyle;
+    /** Skip button style. */
+    skip?: TourButtonStyle;
+    /** Next/Finish button style. */
+    next?: TourButtonStyle;
+};
+
 /** Visual defaults for a tour. */
 export type TourTheme = {
     /** Accent used by ring/pointer defaults. */
@@ -218,8 +292,8 @@ export type TourTheme = {
     pointerSize?: number;
     /** Motion duration in milliseconds; capped at 2000. */
     motionDurationMs?: number;
-    /** Show effective-step progress when controls are visible. Defaults to true. */
-    showProgress?: boolean;
+    /** Default button styling for Back, Skip, and Next/Finish. */
+    controls?: TourControlsTheme;
     /** Default full-screen backdrop graphic. */
     backdrop?: TourGraphic | null;
     /** Default card background graphic. */
@@ -252,8 +326,10 @@ export type TourStep = {
     pointer?: false | TourPointerOptions;
     /** Dim the world behind the overlay. Defaults to true for target/card steps. */
     dim?: boolean;
-    /** Show Back/Next/Skip/progress. Defaults to true when a card exists. */
-    showControls?: boolean;
+    /** Control visibility and labels. Overrides the tour defaults. */
+    controls?: false | TourControlsOptions;
+    /** Per-step control button style overrides. */
+    controlsStyle?: TourControlsTheme;
 
     /** Full-screen backdrop graphic, or false to disable the theme default. */
     backdrop?: TourGraphic | false;
@@ -285,6 +361,8 @@ export type TourOptions = {
     pause?: boolean;
     /** Tour-wide camera defaults and exit policy. */
     camera?: TourCameraOptions;
+    /** Default control visibility and labels for every step. */
+    controls?: false | TourControlsOptions;
     /** Default interaction for steps that do not set one. */
     interaction?: TourInteractionMode;
     /** Default keyboard policy for steps that do not set one. */
@@ -302,7 +380,7 @@ export type TourOptions = {
     onTargetMissing?: (step: TourStep, index: number) => void;
     /** Finished normally. */
     onFinish?: () => void;
-    /** Skipped through Skip, Escape when enabled, or `skipTour()`. */
+    /** Skipped through Skip, Escape when enabled, or `endTour("skipped")`. */
     onSkip?: () => void;
 };
 
@@ -336,6 +414,48 @@ export type ResolvedTourPointer = {
     size: number;
 };
 
+/** Control labels after defaults. */
+export type ResolvedTourControlLabels = {
+    back: string;
+    next: string;
+    finish: string;
+    skip: string;
+};
+
+/** Control visibility and labels after defaults. */
+export type ResolvedTourControls = {
+    back: boolean;
+    next: boolean;
+    skip: boolean;
+    progress: boolean;
+    labels: ResolvedTourControlLabels;
+};
+
+/** One control button style after presets and overrides. */
+export type ResolvedTourButtonStyle = {
+    variant: TourButtonVariant;
+    color: string;
+    backgroundColor: string;
+    borderColor: string;
+    borderWidth: number;
+    borderRadius: number;
+    paddingX: number;
+    paddingY: number;
+    fontSize: number;
+    fontWeight: number;
+    opacity: number;
+    hoverColor: string;
+    hoverBackgroundColor: string;
+    hoverBorderColor: string;
+};
+
+/** Control button styles after defaults and overrides. */
+export type ResolvedTourControlsTheme = {
+    back: ResolvedTourButtonStyle;
+    skip: ResolvedTourButtonStyle;
+    next: ResolvedTourButtonStyle;
+};
+
 /** Visual theme after defaults and normalization. */
 export type ResolvedTourTheme = {
     accentColor: string;
@@ -355,7 +475,7 @@ export type ResolvedTourTheme = {
     pointerColor: string;
     pointerSize: number;
     motionDurationMs: number;
-    showProgress: boolean;
+    controls: ResolvedTourControlsTheme;
     backdrop: TourGraphic | null;
     cardBackground: TourGraphic | null;
 };
@@ -388,7 +508,8 @@ export type TourResolvedStep = {
     advanceOnTargetPress: boolean;
     advanceOnCameraSettled: boolean;
     dim: boolean;
-    showControls: boolean;
+    controls: ResolvedTourControls;
+    controlsStyle: ResolvedTourControlsTheme;
     highlight: ResolvedTourHighlight | null;
     pointer: ResolvedTourPointer | null;
     backdrop: ResolvedTourGraphic | null;
