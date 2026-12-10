@@ -22,6 +22,7 @@
         buildTourRingGeometry,
         buildTourSpotlightPath,
         type TourCutout,
+        type TourPointerGeometry,
         type TourRingGeometry,
     } from "./tour-svg";
     import {
@@ -31,6 +32,8 @@
     import { themeToCssVariables } from "./tour-theme";
     import type {
         ResolvedTourGraphic,
+        ResolvedTourPointer,
+        TourPointerMotion,
         TourRect,
         TourSize,
         TourViewState,
@@ -62,6 +65,7 @@
     let ringCutout: TourCutout | null = null;
     let spotlightCutout: TourCutout | null = null;
     let backdropCutout: TourCutout | null = null;
+    let blockedTargetShield = false;
     let preStart = false;
     let spotlightPath: string | null = null;
     let ring: TourRingGeometry | null = null;
@@ -232,6 +236,12 @@
         )
         : null;
 
+    $: blockedTargetShield = state.step !== null &&
+        state.step.interaction === "blocked-target" &&
+        state.step.dim &&
+        state.gameStarted &&
+        targetCssRect !== null;
+
     $: ring = ringCutout
         ? buildTourRingGeometry(ringCutout)
         : null;
@@ -284,6 +294,42 @@
         const width = graphic.width !== null ? `width:${graphic.width}px;` : "";
         const height = graphic.height !== null ? `height:${graphic.height}px;` : "";
         return `${graphicStyle(graphic)}${width}${height}`;
+    }
+
+    /**
+     * Returns the CSS class for a pointer motion mode.
+     *
+     * @param motion - Resolved pointer motion
+     * @returns Motion class name
+     */
+    function getPointerMotionClass(motion: TourPointerMotion): string {
+        return `motion-${motion}`;
+    }
+
+    /**
+     * Builds inline animation variables for a pointer.
+     *
+     * @param pointer - Resolved pointer options
+     * @param geometry - Current pointer geometry
+     * @returns Inline CSS declarations
+     */
+    function getPointerMotionStyle(
+        pointer: ResolvedTourPointer,
+        geometry: TourPointerGeometry
+    ): string {
+        const dx = geometry.end.x - geometry.start.x;
+        const dy = geometry.end.y - geometry.start.y;
+        const distance = Math.hypot(dx, dy) || 1;
+        const bounceDistance = Math.max(3, pointer.size * 0.5);
+        const bounceX = (dx / distance) * bounceDistance;
+        const bounceY = (dy / distance) * bounceDistance;
+        return [
+            `--tour-pointer-motion:${pointer.motionDurationMs}ms`,
+            `--tour-pointer-bounce-x:${bounceX}px`,
+            `--tour-pointer-bounce-y:${bounceY}px`,
+            `--tour-pointer-travel-x:${dx}px`,
+            `--tour-pointer-travel-y:${dy}px`,
+        ].join(";");
     }
 
     function handleNext(): void {
@@ -388,6 +434,19 @@
                     class={`tour-dimmer${state.step.interaction === "passthrough" ? " pointer-none" : ""}`}
                     d={spotlightPath}
                     fill-rule="evenodd"
+                    style={`fill:${state.step.dimColor};`}
+                    on:pointerdown={handleDimmerPointerDown}
+                />
+            {/if}
+
+            {#if blockedTargetShield}
+                <rect
+                    class="tour-input-shield"
+                    x="0"
+                    y="0"
+                    width={metrics.cssWidth}
+                    height={metrics.cssHeight}
+                    fill="transparent"
                     on:pointerdown={handleDimmerPointerDown}
                 />
             {/if}
@@ -418,10 +477,20 @@
 
             {#if cardLayout?.pointer && state.step.pointer}
                 <path
-                    class="tour-pointer"
+                    class={`tour-pointer ${getPointerMotionClass(state.step.pointer.motion)}`}
                     d={cardLayout.pointer.path}
-                    style={`stroke:${state.step.pointer.color};stroke-width:${state.step.pointer.width};`}
+                    style={`stroke:${state.step.pointer.color};stroke-width:${state.step.pointer.width};${getPointerMotionStyle(state.step.pointer, cardLayout.pointer)}`}
                 />
+                {#if state.step.pointer.motion === "travel"}
+                    <circle
+                        class="tour-pointer-travel-dot"
+                        cx={cardLayout.pointer.start.x}
+                        cy={cardLayout.pointer.start.y}
+                        r={Math.max(2.5, state.step.pointer.size * 0.25)}
+                        fill={state.step.pointer.color}
+                        style={getPointerMotionStyle(state.step.pointer, cardLayout.pointer)}
+                    />
+                {/if}
             {/if}
         </svg>
 
@@ -532,6 +601,7 @@
     }
 
     .tour-root.pre-start .tour-dimmer,
+    .tour-root.pre-start .tour-input-shield,
     .tour-root.pre-start .tour-card,
     .tour-root.pre-start .tour-controls,
     .tour-root.pre-start .tour-button,
@@ -557,6 +627,10 @@
         pointer-events: none;
     }
 
+    .tour-input-shield {
+        pointer-events: all;
+    }
+
     .tour-ring {
         fill: none;
         stroke-linecap: round;
@@ -579,6 +653,20 @@
         stroke-linecap: round;
         stroke-linejoin: round;
         pointer-events: none;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+    }
+
+    .tour-pointer.motion-bounce {
+        animation: tour-pointer-bounce var(--tour-pointer-motion) ease-in-out infinite;
+    }
+
+    .tour-pointer.motion-pulse {
+        animation: tour-pointer-pulse var(--tour-pointer-motion) ease-in-out infinite;
+    }
+
+    .tour-pointer-travel-dot {
+        pointer-events: none;
+        animation: tour-pointer-travel var(--tour-pointer-motion) ease-in-out infinite;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
     }
 
@@ -898,12 +986,57 @@
         50% { opacity: 1; }
     }
 
+    @keyframes tour-pointer-bounce {
+        0%, 100% {
+            transform: translate(0, 0);
+        }
+        50% {
+            transform: translate(
+                var(--tour-pointer-bounce-x),
+                var(--tour-pointer-bounce-y)
+            );
+        }
+    }
+
+    @keyframes tour-pointer-pulse {
+        0%, 100% {
+            opacity: 1;
+        }
+        50% {
+            opacity: 0.45;
+        }
+    }
+
+    @keyframes tour-pointer-travel {
+        0% {
+            transform: translate(0, 0);
+            opacity: 0;
+        }
+        15%, 85% {
+            opacity: 1;
+        }
+        100% {
+            transform: translate(
+                var(--tour-pointer-travel-x),
+                var(--tour-pointer-travel-y)
+            );
+            opacity: 0;
+        }
+    }
+
     @media (prefers-reduced-motion: reduce) {
         .tour-card:not(.measuring) {
             animation: none;
         }
         .tour-ring.pulse {
             animation: none;
+        }
+        .tour-pointer,
+        .tour-pointer-travel-dot {
+            animation: none;
+        }
+        .tour-pointer-travel-dot {
+            display: none;
         }
         .tour-button {
             transition: none;

@@ -448,14 +448,15 @@ full option/state reference.
 | `TourTargetBoundsMode` | type | `"visual"` or `"hitbox"`. |
 | `TourSpace` | type | `"screen"` or `"board"`. |
 | `TourRect` | type | `{ x, y, width, height }`. |
-| `TourTheme` | type | Colors, card styling, typography, control button styling, ring/pointer styling, and default backdrop/card graphics. |
+| `TourTheme` | type | Colors, card styling, typography, control button styling, ring/pointer styling and motion, read-only highlight styling, and default backdrop/card graphics. |
 | `TourGraphic` | type | Image source, fit, position, opacity, and optional dimensions for card/backdrop/media slots. |
 | `TourGraphicSource` | type | URL string, `HTMLImageElement`, or `{ asset: name }` resolved through `InlineImageMap`. |
 | `TourHighlightOptions` | type | Decorative ring shape, padding, radius, color, width, glow, and pulse. The spotlight/input hole itself follows the target rectangle. |
 | `TourHighlightShape` | type | `"roundedRect"`, `"rect"`, `"circle"`, or `"ellipse"`. |
-| `TourPointerOptions` | type | Arrow/line/chevron style, color, width, and size. |
+| `TourPointerOptions` | type | Arrow/line/chevron style, color, width, size, motion, and motion duration. |
 | `TourPointerStyle` | type | `"arrow"`, `"line"`, or `"chevron"`. |
-| `TourInteractionMode` | type | `"blocked"`, `"target"`, or `"passthrough"`. |
+| `TourPointerMotion` | type | `"none"`, `"pulse"`, `"travel"`, or `"bounce"`. |
+| `TourInteractionMode` | type | `"blocked"`, `"blocked-target"`, `"target"`, or `"passthrough"`. |
 | `TourCameraMode` | type | `"reveal"` or `"none"`. |
 | `TourStepCameraOptions` | type | Per-step `mode`, `margin`, `animate`, and `durationMs`. |
 | `TourCameraExitPosition` | type | `"leave"` or `"restore"`. |
@@ -2468,28 +2469,68 @@ declared space, or `null` when the target is unavailable.
 
 ### Interaction and target press
 
-`interaction` controls input arbitration:
+`interaction` controls both spotlight visibility and input arbitration:
 
-- `"blocked"` — the overlay blocks the canvas; only the card controls work.
+- `"blocked"` — solid dimmer with no target hole; canvas input is blocked and
+  only the card controls work.
+- `"blocked-target"` — the target hole is visible, but canvas input is blocked
+  everywhere, including inside the hole. This is the read-only highlight mode.
 - `"target"` — the target is a real click-through hole; the rest is blocked.
 - `"passthrough"` — only the card/controls capture input; the game remains
   interactive.
 
-Target press advancement is enabled by default for any step with a target and
-a non-blocked interaction. The game receives and processes the click normally;
-the tour advances afterwards. Set `advanceOnTargetPress: false` to keep the
-target interactive without advancing.
+Target press advancement is enabled by default only for `"target"` and
+`"passthrough"` steps. The game receives and processes the click normally; the
+tour advances afterwards. Set `advanceOnTargetPress: false` to keep the target
+interactive without advancing. `"blocked"` and `"blocked-target"` disable target
+press advancement.
 
 The spotlight/input hole uses the target's raw rectangle. `highlight.shape` and
 `highlight.padding` style the decorative ring; they do not change the press
-region. `"blocked"` renders a solid dimmer with no hole.
+region. `"blocked"` renders a solid dimmer with no hole, while
+`"blocked-target"` renders the hole with a transparent full-screen input shield
+above it. The shield blocks the canvas but not the card.
+
+`blocked-target` requires a target. Without one it falls back to `blocked` when
+a card exists, or `passthrough` when it does not.
+
+The read-only ring is distinct from the normal target ring. It defaults to a
+muted, thin ring with no glow or pulse. Customize the theme default with
+`theme.readOnlyHighlight`, or override individual fields with
+`step.highlight`.
+
+```typescript
+startTour({
+    theme: {
+        dimColor: "rgba(0, 0, 0, 0.4)",
+        readOnlyHighlight: {
+            color: "rgba(184, 192, 207, 0.8)",
+            width: 2,
+            glow: false,
+            pulse: false,
+        },
+    },
+    steps: [
+        {
+            interaction: "blocked-target",
+            dimColor: "rgba(0, 0, 0, 0.32)",
+            target: boardArea,
+            markdown: "Look at this area, but do not interact with it.",
+        },
+    ],
+});
+```
+
+The hole is transparent; the read-only distinction comes from the ring and
+spotlight treatment, not from tinting the hole itself.
 
 Target press uses the visual target rectangle by default. If a target's visible
 bounds are larger than its game hitbox, set `targetBounds: "hitbox"` for exact
 press alignment.
 
-`dim: false` removes the dimmer and input shield. This is useful for a final
-camera-only step.
+`dim: false` removes the dimmer and input shield. Non-passthrough interactions
+degrade to `"passthrough"` in this case, so `blocked-target` requires an active
+dimmer. This is useful for a final camera-only step.
 
 Before the engine's click-to-begin screen has been dismissed, the overlay is
 visible but non-interactive so the begin click always reaches the canvas.
@@ -2502,7 +2543,8 @@ synthetic click, and pressed buttons/tooltips/drags are released.
 
 `keyboard` selects where focus lives for a step:
 
-- `"auto"` — `"game"` for a non-blocked target step, otherwise `"tour"`.
+- `"auto"` — `"game"` for target/passthrough steps, otherwise `"tour"`.
+  `blocked-target` therefore focuses the card by default.
 - `"tour"` — focus the card; Enter/Right advance it when possible.
 - `"game"` — focus the canvas so WASD/arrow game input works.
 - `"none"` — do not change focus.
@@ -2686,12 +2728,13 @@ the image's intrinsic size instead of a 1×1 box.
 is clamped to `0..1`, and `width`/`height` are optional CSS-pixel dimensions.
 
 The theme controls accent/dim colors, card surface, typography, radius, shadow,
-ring/pointer styling, motion duration, and progress visibility.
+ring/pointer styling, pointer motion, control styling, motion duration, and
+read-only highlights.
 
 | Theme option | Default | Notes |
 |---|---|---|
 | `accentColor` | `"#66aaff"` | Base accent used by ring/pointer defaults. |
-| `dimColor` | `rgba(0, 0, 0, 0.64)` | Backdrop dim layer. |
+| `dimColor` | `rgba(0, 0, 0, 0.45)` | Backdrop dim layer. Accepts any CSS color, including alpha. |
 | `cardBackgroundColor` | `rgba(20, 24, 32, 0.96)` | Card surface when no card background image is set. |
 | `cardTextColor` | `"#f4f6fb"` | Primary card text. |
 | `cardMutedTextColor` | `"#b8c0cf"` | Secondary card text. |
@@ -2702,10 +2745,13 @@ ring/pointer styling, motion duration, and progress visibility.
 | `cardShadow` | `0 18px 60px rgba(0, 0, 0, 0.5)` | Card box shadow. |
 | `fontFamily` | system UI stack | Card body font. |
 | `headingFontFamily` | `fontFamily` when set | Card heading font. |
-| `ringColor` | `accentColor` | Decorative target ring. |
-| `ringWidth` | `3` | Ring stroke width. |
+| `ringColor` | `accentColor` | Decorative target ring for normal target steps. |
+| `ringWidth` | `3` | Ring stroke width for normal target steps. |
+| `readOnlyHighlight` | muted, 2px, no glow/pulse | Base ring styling for `blocked-target` steps. |
 | `pointerColor` | `accentColor` | Card pointer color. |
 | `pointerSize` | `14` | Pointer size. |
+| `pointerMotion` | `"bounce"` | Default motion for enabled pointers. |
+| `pointerMotionDurationMs` | `900` | Pointer motion duration; clamped to at least `1`. |
 | `motionDurationMs` | `180` | Card/ring motion duration; capped at `2000`. |
 | `controls` | built-in presets | Back/Skip/Next button style overrides. |
 | `backdrop` | `null` | Default full-screen backdrop graphic. |
@@ -2740,17 +2786,48 @@ Highlight and pointer options:
 | `highlight.shape` | `"roundedRect"` | `roundedRect`, `rect`, `circle`, or `ellipse`. |
 | `highlight.padding` | `8` | Decorative ring padding. Does not change the input hole. |
 | `highlight.radius` | `12` | Rounded-rectangle ring radius. |
-| `highlight.color` | theme ring color | Ring stroke. |
-| `highlight.width` | theme ring width | Ring stroke width. |
-| `highlight.glow` | `true` | Add a glow effect. |
-| `highlight.pulse` | `true` | Animate the ring; suppressed by reduced motion. |
+| `highlight.color` | theme ring color | Ring stroke. `blocked-target` uses `readOnlyHighlight.color` instead. |
+| `highlight.width` | theme ring width | Ring stroke width. `blocked-target` defaults to `2`. |
+| `highlight.glow` | `true` | Add a glow effect. `blocked-target` defaults to `false`. |
+| `highlight.pulse` | `true` | Animate the ring; suppressed by reduced motion. `blocked-target` defaults to `false`. |
+| `readOnlyHighlight.*` | muted, 2px, no glow/pulse | Theme base for `blocked-target`; step `highlight` overrides individual fields. |
 | `pointer.style` | `"arrow"` | `arrow`, `line`, or `chevron`. |
 | `pointer.color` | theme pointer color | Card pointer color. |
 | `pointer.width` | `2` | Pointer stroke width. |
 | `pointer.size` | theme pointer size | Pointer size. |
+| `pointer.motion` | theme `pointerMotion` | `none`, `pulse`, `travel`, or `bounce`. |
+| `pointer.motionDurationMs` | theme `pointerMotionDurationMs` | Clamped to at least `1`. |
 
-`highlight: false` disables the ring. `pointer: false` disables the pointer.
-Pointers are also omitted for center placement or when the step has no card.
+`highlight: false` disables the ring. Pointers are **opt-in**: omit `pointer` or
+set `pointer: false` to disable one; use `pointer: true` for defaults or a
+`TourPointerOptions` object for overrides. Pointers are also omitted for center
+placement or when the step has no card.
+
+Existing tours that relied on the previous implicit pointer must now add
+`pointer: true` or a `TourPointerOptions` object.
+
+A pointer is an explicit “touch/click this” cue. Its default motion is
+`"bounce"`, which moves it toward the target and back. `"none"` restores a
+static pointer. `"travel"` adds a moving dot from the card end toward the target;
+`"pulse"` fades the pointer in place.
+
+```typescript
+{
+    target: fireButton,
+    markdown: "Tap **Fire** to continue.",
+    pointer: true, // bounce by default
+}
+```
+
+```typescript
+{
+    target: statusPanel,
+    markdown: "Read the status panel, but do not interact.",
+    pointer: { motion: "none" },
+}
+```
+
+Pointer motion is suppressed by `prefers-reduced-motion`.
 
 ### Step and tour references
 
@@ -2763,12 +2840,13 @@ Pointers are also omitted for center placement or when the step has no card.
 | `targetBounds` | `"visual"` | `"hitbox"` uses the object’s hitbox for the ring, hole, target press, and camera target. |
 | `markdown` | `""` | Trusted card Markdown. A non-empty value or media creates a card. |
 | `placement` | `"auto"` | `auto`, `top`, `bottom`, `left`, `right`, or `center`. `auto` tries bottom, top, right, then left before scoring overflow. `center` is used for explicit center placement, no target, or an offscreen target; otherwise the best side placement is clamped into the viewport. |
-| `interaction` | inferred | Step value, then `TourOptions.interaction`, then inferred: target → target, card → blocked, otherwise passthrough. |
-| `advanceOnTargetPress` | `true` when target + non-blocked | Advances after a recognized canvas click inside the target. Blocked interaction disables it. |
+| `interaction` | inferred | Step value, then `TourOptions.interaction`, then inferred: target → target, card → blocked, otherwise passthrough. `blocked-target` requires a target; without one it falls back to blocked/passthrough. |
+| `advanceOnTargetPress` | `true` when target + target/passthrough | Advances after a recognized canvas click inside the target. `blocked` and `blocked-target` disable it. |
 | `advanceOnCameraSettled` | `false` | Advance when the step camera settles. With no camera movement this is effectively immediate. |
-| `highlight` | enabled for targets | `false` or `TourHighlightOptions`. Decorative only; does not change the input hole. |
-| `pointer` | enabled for target + card, non-center | `false` or `TourPointerOptions`. |
+| `highlight` | enabled for targets | `false` or `TourHighlightOptions`. Decorative only; does not change the input hole. `blocked-target` inherits `theme.readOnlyHighlight` unless overridden. |
+| `pointer` | disabled | `true` for defaults, `TourPointerOptions` for overrides, or `false`/omitted for none. |
 | `dim` | `true` when target or card | `false` removes the dimmer/input shield and forces passthrough if a blocker was inferred. |
+| `dimColor` | theme `dimColor` | CSS color override for this step's dim layer; ignored when `dim` is false. |
 | `controls` | tour defaults | Per-step Back/Next/Skip/progress visibility and labels. `false` is a hard off. |
 | `controlsStyle` | theme defaults | Per-step Back/Skip/Next button style overrides. |
 | `backdrop` | theme default | `TourGraphic` or `false` to disable the theme backdrop for this step. |
@@ -2789,7 +2867,7 @@ Pointers are also omitted for center placement or when the step has no card.
 | `pause` | `false` | Pause the game for the whole tour. Interactive steps usually need this off. |
 | `camera` | built-in camera defaults | Tour camera defaults plus `exitPosition`/`exitFollow`. |
 | `controls` | enabled | Tour-wide defaults for Back/Next/Skip/progress visibility and labels. |
-| `interaction` | inferred per step | Tour-wide default for steps that do not set `interaction`. |
+| `interaction` | inferred per step | Tour-wide default for steps that do not set `interaction`. `blocked-target` still requires a target. |
 | `keyboard` | `"auto"` | Tour-wide default for steps that do not set `keyboard`. |
 | `closeOnEscape` | `true` | Capture Escape before the canvas and skip the tour. `false` does not consume Escape; the game receives it only if focus is on the game/canvas. |
 | `onStart` | none | Tour started. |

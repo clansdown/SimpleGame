@@ -33,9 +33,10 @@ export type TourPlacement =
     | "right"
     | "center";
 
-/** How the overlay arbitrates input. */
+/** How the overlay arbitrates input and target spotlighting. */
 export type TourInteractionMode =
     | "blocked"
+    | "blocked-target"
     | "target"
     | "passthrough";
 
@@ -48,6 +49,13 @@ export type TourHighlightShape =
 
 /** Decorative pointer style. */
 export type TourPointerStyle = "arrow" | "line" | "chevron";
+
+/** Animation applied to an enabled target pointer. */
+export type TourPointerMotion =
+    | "none"
+    | "pulse"
+    | "travel"
+    | "bounce";
 
 /** Keyboard focus policy for a tour step. */
 export type TourKeyboardMode =
@@ -163,6 +171,10 @@ export type TourPointerOptions = {
     width?: number;
     /** Pointer size. Defaults to the theme pointer size. */
     size?: number;
+    /** Motion mode. Defaults to the theme motion, then `"bounce"`. */
+    motion?: TourPointerMotion;
+    /** Motion duration in milliseconds; defaults to the theme duration, then 900. */
+    motionDurationMs?: number;
 };
 
 /** Per-step camera options. */
@@ -260,7 +272,7 @@ export type TourControlsTheme = {
 export type TourTheme = {
     /** Accent used by ring/pointer defaults. */
     accentColor?: string;
-    /** Backdrop dim layer. */
+    /** Backdrop dim layer. Defaults to `rgba(0, 0, 0, 0.45)`. */
     dimColor?: string;
     /** Card surface when no card background image is set. */
     cardBackgroundColor?: string;
@@ -286,11 +298,17 @@ export type TourTheme = {
     ringColor?: string;
     /** Decorative target ring width. */
     ringWidth?: number;
+    /** Base ring styling for read-only `blocked-target` steps. */
+    readOnlyHighlight?: TourHighlightOptions;
     /** Card pointer color. */
     pointerColor?: string;
     /** Card pointer size. */
     pointerSize?: number;
-    /** Motion duration in milliseconds; capped at 2000. */
+    /** Default motion for enabled pointers. Defaults to `"bounce"`. */
+    pointerMotion?: TourPointerMotion;
+    /** Default pointer motion duration in milliseconds. Defaults to `900`. */
+    pointerMotionDurationMs?: number;
+    /** Card/ring motion duration in milliseconds; capped at 2000. */
     motionDurationMs?: number;
     /** Default button styling for Back, Skip, and Next/Finish. */
     controls?: TourControlsTheme;
@@ -313,19 +331,24 @@ export type TourStep = {
     markdown?: string;
     /** Preferred card placement. Defaults to `"auto"`. */
     placement?: TourPlacement;
-    /** Input arbitration. Overrides the tour default, then infers from content. */
+    /** Input/spotlight arbitration. Overrides the tour default, then infers from content. */
     interaction?: TourInteractionMode;
-    /** Advance after a click inside the target. Defaults to true for non-blocked target steps. */
+    /** Advance after a click inside the target. Defaults to true for target/passthrough steps. */
     advanceOnTargetPress?: boolean;
     /** Advance when the step's camera reveal settles. Defaults to false. */
     advanceOnCameraSettled?: boolean;
 
     /** Decorative ring options, or false to disable. */
     highlight?: false | TourHighlightOptions;
-    /** Card pointer options, or false to disable. */
-    pointer?: false | TourPointerOptions;
+    /**
+     * Card pointer. Disabled when omitted or false; true uses defaults,
+     * and an options object enables and configures it.
+     */
+    pointer?: boolean | TourPointerOptions;
     /** Dim the world behind the overlay. Defaults to true for target/card steps. */
     dim?: boolean;
+    /** Dim color override; ignored when `dim` is false. */
+    dimColor?: string;
     /** Control visibility and labels. Overrides the tour defaults. */
     controls?: false | TourControlsOptions;
     /** Per-step control button style overrides. */
@@ -412,6 +435,8 @@ export type ResolvedTourPointer = {
     color: string;
     width: number;
     size: number;
+    motion: TourPointerMotion;
+    motionDurationMs: number;
 };
 
 /** Control labels after defaults. */
@@ -472,8 +497,11 @@ export type ResolvedTourTheme = {
     headingFontFamily: string;
     ringColor: string;
     ringWidth: number;
+    readOnlyHighlight: ResolvedTourHighlight;
     pointerColor: string;
     pointerSize: number;
+    pointerMotion: TourPointerMotion;
+    pointerMotionDurationMs: number;
     motionDurationMs: number;
     controls: ResolvedTourControlsTheme;
     backdrop: TourGraphic | null;
@@ -508,6 +536,7 @@ export type TourResolvedStep = {
     advanceOnTargetPress: boolean;
     advanceOnCameraSettled: boolean;
     dim: boolean;
+    dimColor: string;
     controls: ResolvedTourControls;
     controlsStyle: ResolvedTourControlsTheme;
     highlight: ResolvedTourHighlight | null;

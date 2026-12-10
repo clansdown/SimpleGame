@@ -121,6 +121,18 @@ function safeCall(callback: (() => void) | undefined): void {
     }
 }
 
+/**
+ * Returns whether an interaction lets the game receive canvas input.
+ *
+ * @param interaction - Resolved interaction mode
+ * @returns True for target and passthrough modes
+ */
+function tourInteractionPassesCanvasInput(
+    interaction: TourInteractionMode
+): boolean {
+    return interaction === "target" || interaction === "passthrough";
+}
+
 const DEFAULT_TOUR_CONTROL_LABELS: ResolvedTourControlLabels = {
     back: "Back",
     next: "Next",
@@ -904,7 +916,7 @@ export class TourController {
 
         const step = this.resolvedStep;
         if (!step || !step.target || !step.advanceOnTargetPress) return;
-        if (step.interaction === "blocked") return;
+        if (!tourInteractionPassesCanvasInput(step.interaction)) return;
         if (!this.targetScreenRect) return;
 
         if (!tourRectContainsPoint(this.targetScreenRect, {
@@ -1048,7 +1060,10 @@ export class TourController {
         let interaction = step.interaction ??
             this.options.interaction ??
             (target ? "target" : hasCard ? "blocked" : "passthrough");
-        if (interaction === "target" && !target) {
+        if (
+            (interaction === "target" || interaction === "blocked-target") &&
+            !target
+        ) {
             interaction = hasCard ? "blocked" : "passthrough";
         }
         if (!dim && interaction !== "passthrough") {
@@ -1057,9 +1072,9 @@ export class TourController {
         }
 
         let advanceOnTargetPress = step.advanceOnTargetPress ??
-            (target !== null && interaction !== "blocked");
-        if (interaction === "blocked" && advanceOnTargetPress) {
-            console.warn("[Tour] Blocked target cannot receive presses; disabling target advance");
+            (target !== null && tourInteractionPassesCanvasInput(interaction));
+        if (!tourInteractionPassesCanvasInput(interaction) && advanceOnTargetPress) {
+            console.warn("[Tour] Blocked interactions cannot receive target presses; disabling target advance");
             advanceOnTargetPress = false;
         }
         if (!target) advanceOnTargetPress = false;
@@ -1082,9 +1097,10 @@ export class TourController {
             advanceOnTargetPress,
             advanceOnCameraSettled: step.advanceOnCameraSettled ?? false,
             dim,
+            dimColor: step.dimColor ?? this.theme.dimColor,
             controls,
             controlsStyle,
-            highlight: this.resolveHighlight(step, target !== null),
+            highlight: this.resolveHighlight(step, target !== null, interaction),
             pointer: this.resolvePointer(step, target !== null, hasCard, placement),
             backdrop: step.backdrop === false
                 ? null
@@ -1183,7 +1199,7 @@ export class TourController {
         if (requested !== "auto") {
             return requested;
         }
-        return target && interaction !== "blocked"
+        return target && tourInteractionPassesCanvasInput(interaction)
             ? "game"
             : "tour";
     }
@@ -1226,22 +1242,27 @@ export class TourController {
      *
      * @param step - Authored step
      * @param hasTarget - Whether a target exists
+     * @param interaction - Resolved interaction mode
      * @returns Ring options or null
      */
     private resolveHighlight(
         step: TourStep,
-        hasTarget: boolean
+        hasTarget: boolean,
+        interaction: TourInteractionMode
     ): ResolvedTourHighlight | null {
         if (!hasTarget || step.highlight === false) return null;
         const options = step.highlight ?? {};
+        const base = interaction === "blocked-target"
+            ? this.theme.readOnlyHighlight
+            : null;
         return {
-            shape: options.shape ?? "roundedRect",
-            padding: nonNegative(options.padding, 8),
-            radius: nonNegative(options.radius, 12),
-            color: options.color ?? this.theme.ringColor,
-            width: nonNegative(options.width, this.theme.ringWidth),
-            glow: options.glow ?? true,
-            pulse: options.pulse ?? true,
+            shape: options.shape ?? base?.shape ?? "roundedRect",
+            padding: nonNegative(options.padding, base?.padding ?? 8),
+            radius: nonNegative(options.radius, base?.radius ?? 12),
+            color: options.color ?? base?.color ?? this.theme.ringColor,
+            width: nonNegative(options.width, base?.width ?? this.theme.ringWidth),
+            glow: options.glow ?? base?.glow ?? true,
+            pulse: options.pulse ?? base?.pulse ?? true,
         };
     }
 
@@ -1252,7 +1273,7 @@ export class TourController {
      * @param hasTarget - Whether a target exists
      * @param hasCard - Whether a card exists
      * @param placement - Card placement
-     * @returns Pointer options or null
+     * @returns Pointer options, or null when disabled or unavailable
      */
     private resolvePointer(
         step: TourStep,
@@ -1260,15 +1281,26 @@ export class TourController {
         hasCard: boolean,
         placement: TourStep["placement"]
     ): ResolvedTourPointer | null {
-        if (!hasTarget || !hasCard || placement === "center" || step.pointer === false) {
+        if (step.pointer === undefined || step.pointer === false) {
             return null;
         }
-        const options = step.pointer ?? {};
+        if (!hasTarget || !hasCard || placement === "center") {
+            return null;
+        }
+        const options = step.pointer === true ? {} : step.pointer;
         return {
             style: options.style ?? "arrow",
             color: options.color ?? this.theme.pointerColor,
             width: nonNegative(options.width, 2),
             size: nonNegative(options.size, this.theme.pointerSize),
+            motion: options.motion ?? this.theme.pointerMotion,
+            motionDurationMs: Math.max(
+                1,
+                nonNegative(
+                    options.motionDurationMs,
+                    this.theme.pointerMotionDurationMs
+                )
+            ),
         };
     }
 

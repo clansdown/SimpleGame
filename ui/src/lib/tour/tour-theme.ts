@@ -3,11 +3,13 @@ import type {
     ResolvedTourCameraExitOptions,
     ResolvedTourCameraOptions,
     ResolvedTourControlsTheme,
+    ResolvedTourHighlight,
     ResolvedTourTheme,
     TourButtonStyle,
     TourButtonVariant,
     TourCameraOptions,
     TourControlsTheme,
+    TourHighlightOptions,
     TourTheme,
 } from "./tour-types";
 
@@ -30,6 +32,28 @@ function atLeast(value: number | undefined, fallback: number, minimum: number): 
 
 function clampOpacity(value: number | undefined, fallback: number): number {
     return Math.max(0, Math.min(1, finiteOrDefault(value, fallback)));
+}
+
+/**
+ * Resolves the default highlight used by read-only `blocked-target` steps.
+ *
+ * @param options - Optional theme overrides
+ * @param mutedColor - Fallback color derived from the card palette
+ * @returns Fully resolved read-only highlight
+ */
+function resolveTourReadOnlyHighlight(
+    options: TourHighlightOptions | undefined,
+    mutedColor: string
+): ResolvedTourHighlight {
+    return {
+        shape: options?.shape ?? "roundedRect",
+        padding: nonNegative(options?.padding, 8),
+        radius: nonNegative(options?.radius, 12),
+        color: options?.color ?? mutedColor,
+        width: nonNegative(options?.width, 2),
+        glow: options?.glow ?? false,
+        pulse: options?.pulse ?? false,
+    };
 }
 
 /**
@@ -233,7 +257,7 @@ const DEFAULT_TOUR_CONTROL_PALETTE: TourControlPalette = {
 /** Built-in visual defaults for tours. */
 export const DEFAULT_TOUR_THEME: ResolvedTourTheme = {
     accentColor: DEFAULT_TOUR_CONTROL_PALETTE.accentColor,
-    dimColor: "rgba(0, 0, 0, 0.64)",
+    dimColor: "rgba(0, 0, 0, 0.45)",
     cardBackgroundColor: "rgba(20, 24, 32, 0.96)",
     cardTextColor: DEFAULT_TOUR_CONTROL_PALETTE.cardTextColor,
     cardMutedTextColor: DEFAULT_TOUR_CONTROL_PALETTE.cardMutedTextColor,
@@ -246,8 +270,14 @@ export const DEFAULT_TOUR_THEME: ResolvedTourTheme = {
     headingFontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif",
     ringColor: "#66aaff",
     ringWidth: 3,
+    readOnlyHighlight: resolveTourReadOnlyHighlight(
+        undefined,
+        DEFAULT_TOUR_CONTROL_PALETTE.cardMutedTextColor
+    ),
     pointerColor: "#66aaff",
     pointerSize: 14,
+    pointerMotion: "bounce",
+    pointerMotionDurationMs: 900,
     motionDurationMs: 180,
     controls: resolveTourControlsTheme(DEFAULT_TOUR_CONTROL_PALETTE),
     backdrop: null,
@@ -312,8 +342,20 @@ export function resolveTourTheme(theme?: TourTheme): ResolvedTourTheme {
             DEFAULT_TOUR_THEME.headingFontFamily,
         ringColor: theme?.ringColor ?? accentColor,
         ringWidth: nonNegative(theme?.ringWidth, DEFAULT_TOUR_THEME.ringWidth),
+        readOnlyHighlight: resolveTourReadOnlyHighlight(
+            theme?.readOnlyHighlight,
+            cardMutedTextColor
+        ),
         pointerColor: theme?.pointerColor ?? accentColor,
         pointerSize: nonNegative(theme?.pointerSize, DEFAULT_TOUR_THEME.pointerSize),
+        pointerMotion: theme?.pointerMotion ?? DEFAULT_TOUR_THEME.pointerMotion,
+        pointerMotionDurationMs: Math.max(
+            1,
+            nonNegative(
+                theme?.pointerMotionDurationMs,
+                DEFAULT_TOUR_THEME.pointerMotionDurationMs
+            )
+        ),
         motionDurationMs: Math.min(
             2000,
             nonNegative(theme?.motionDurationMs, DEFAULT_TOUR_THEME.motionDurationMs)
