@@ -453,7 +453,7 @@ full option/state reference.
 | `TourGraphicSource` | type | URL string, `HTMLImageElement`, or `{ asset: name }` resolved through `InlineImageMap`. |
 | `TourHighlightOptions` | type | Decorative ring shape, padding, radius, color, width, glow, and pulse. The spotlight/input hole itself follows the target rectangle. |
 | `TourHighlightShape` | type | `"roundedRect"`, `"rect"`, `"circle"`, or `"ellipse"`. |
-| `TourPointerOptions` | type | Arrow/line/chevron style, color, width, size, motion, and motion duration. |
+| `TourPointerOptions` | type | Action-pointer style, color, width, size, motion, and motion duration. |
 | `TourPointerStyle` | type | `"arrow"`, `"line"`, or `"chevron"`. |
 | `TourPointerMotion` | type | `"none"`, `"pulse"`, `"travel"`, or `"bounce"`. |
 | `TourInteractionMode` | type | `"blocked"`, `"blocked-target"`, `"target"`, or `"passthrough"`. |
@@ -2193,9 +2193,10 @@ Layout invalidation options are `"auto"` (default), `"always"`, or `"never"`.
 
 ## Guided Tours
 
-A tour is an ordered list of steps that spotlight or point at game components,
-show Markdown callout cards, and optionally let the player press the highlighted
-target to advance.
+A tour is an ordered list of steps that highlight game components for
+observation, point at controls the player should interact with, show Markdown
+callout cards, and optionally let the player press an interactive target to
+advance.
 
 **In this section:** [Programmatic control and state](#programmatic-control-and-state) ·
 [Callbacks](#callbacks) · [Targets](#targets) ·
@@ -2478,6 +2479,11 @@ declared space, or `null` when the target is unavailable.
 - `"target"` — the target is a real click-through hole; the rest is blocked.
 - `"passthrough"` — only the card/controls capture input; the game remains
   interactive.
+
+Use highlighting for look-only steps. `"blocked-target"` shows the target
+without making it clickable; pair it with `highlight` and leave `pointer`
+disabled. Enable a pointer only when the step asks the player to act on the
+target. A pointer is an action cue, not a stronger way to say “look here.”
 
 Target press advancement is enabled by default only for `"target"` and
 `"passthrough"` steps. The game receives and processes the click normally; the
@@ -2779,6 +2785,16 @@ Control button style fields:
 Apply them through `theme.controls.back`, `theme.controls.skip`, or
 `theme.controls.next`; use `step.controlsStyle` for per-step overrides.
 
+Highlighting and pointers answer different questions:
+
+| Cue | Meaning | Typical use |
+|---|---|---|
+| Highlight/spotlight | “Look at this.” | `blocked-target`, or a highlighted target for observation |
+| Pointer | “Do something with this.” | `target` or `passthrough`, where the player is expected to act |
+
+Do not enable a pointer on a `blocked-target` step; use the highlight alone.
+A pointer is an explicit action cue, not a more emphatic look-at marker.
+
 Highlight and pointer options:
 
 | Option | Default | Notes |
@@ -2811,19 +2827,25 @@ A pointer is an explicit “touch/click this” cue. Its default motion is
 static pointer. `"travel"` adds a moving dot from the card end toward the target;
 `"pulse"` fades the pointer in place.
 
+Use a pointer when the player should act on the target:
+
 ```typescript
 {
     target: fireButton,
     markdown: "Tap **Fire** to continue.",
+    interaction: "target",
     pointer: true, // bounce by default
 }
 ```
+
+Use highlighting, not a pointer, for a look-only target:
 
 ```typescript
 {
     target: statusPanel,
     markdown: "Read the status panel, but do not interact.",
-    pointer: { motion: "none" },
+    interaction: "blocked-target",
+    // No pointer: the spotlight and ring are the read-only cue.
 }
 ```
 
@@ -2844,7 +2866,7 @@ Pointer motion is suppressed by `prefers-reduced-motion`.
 | `advanceOnTargetPress` | `true` when target + target/passthrough | Advances after a recognized canvas click inside the target. `blocked` and `blocked-target` disable it. |
 | `advanceOnCameraSettled` | `false` | Advance when the step camera settles. With no camera movement this is effectively immediate. |
 | `highlight` | enabled for targets | `false` or `TourHighlightOptions`. Decorative only; does not change the input hole. `blocked-target` inherits `theme.readOnlyHighlight` unless overridden. |
-| `pointer` | disabled | `true` for defaults, `TourPointerOptions` for overrides, or `false`/omitted for none. |
+| `pointer` | disabled | `true` or `TourPointerOptions` enables an action cue; omit or `false` for look-only. Do not use with `blocked-target`. |
 | `dim` | `true` when target or card | `false` removes the dimmer/input shield and forces passthrough if a blocker was inferred. |
 | `dimColor` | theme `dimColor` | CSS color override for this step's dim layer; ignored when `dim` is false. |
 | `controls` | tour defaults | Per-step Back/Next/Skip/progress visibility and labels. `false` is a hard off. |
