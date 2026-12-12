@@ -1,6 +1,7 @@
 import { getTourEllipseRadii } from "./tour-geometry";
 import type {
     TourHighlightShape,
+    TourInteractionMode,
     TourPoint,
     TourPointerStyle,
     TourRect,
@@ -147,6 +148,29 @@ export function buildTourSpotlightPath(
 ): string {
     const outer = `M 0 0 H ${formatNumber(width)} V ${formatNumber(height)} H 0 Z`;
     return cutout ? `${outer} ${cutout.path}` : outer;
+}
+
+/**
+ * Builds the transparent input shield used to block canvas interaction.
+ *
+ * The shield is independent of the dimmer: `blocked` and `blocked-target`
+ * cover the whole canvas, while `target` leaves the target hole clickable.
+ *
+ * @param cssWidth - Overlay CSS width
+ * @param cssHeight - Overlay CSS height
+ * @param interaction - Resolved interaction mode
+ * @param targetCutout - Target hole geometry
+ * @returns SVG path data, or null when input passes through
+ */
+export function buildTourInputShieldPath(
+    cssWidth: number,
+    cssHeight: number,
+    interaction: TourInteractionMode,
+    targetCutout: TourCutout | null
+): string | null {
+    if (interaction === "passthrough") return null;
+    const cutout = interaction === "target" ? targetCutout : null;
+    return buildTourSpotlightPath(cssWidth, cssHeight, cutout);
 }
 
 /**

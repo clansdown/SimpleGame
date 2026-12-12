@@ -18,6 +18,7 @@
     } from "./tour-geometry";
     import {
         buildTourCutout,
+        buildTourInputShieldPath,
         buildTourPointerGeometry,
         buildTourRingGeometry,
         buildTourSpotlightPath,
@@ -65,7 +66,7 @@
     let ringCutout: TourCutout | null = null;
     let spotlightCutout: TourCutout | null = null;
     let backdropCutout: TourCutout | null = null;
-    let blockedTargetShield = false;
+    let inputShieldPath: string | null = null;
     let preStart = false;
     let spotlightPath: string | null = null;
     let ring: TourRingGeometry | null = null;
@@ -82,7 +83,7 @@
 
     const inputBridge = new TourInputBridge({
         getCanvas: () => canvas,
-        isTourActive: () => active,
+        isTourActive: () => active && !state.suspended,
     });
 
     function measureCanvas(): void {
@@ -172,15 +173,18 @@
 
     $: preStart = !state.gameStarted;
 
-    $: if (active) {
+    $: if (active && !state.suspended) {
         focusController.beginTour(state.tourId);
         inputBridge.attach();
+    } else if (active) {
+        inputBridge.detach({ cancelActivePress: false });
+        focusController.suspend();
     } else {
         inputBridge.detach();
         focusController.restore();
     }
 
-    $: if (!active) {
+    $: if (!active || state.suspended) {
         lastCardStepKey = "";
         cardSize = { width: 0, height: 0 };
     } else if (state.stepKey !== lastCardStepKey) {
@@ -189,6 +193,7 @@
     }
 
     $: if (active &&
+        !state.suspended &&
         state.gameStarted &&
         state.step &&
         state.stepKey.length > 0) {
@@ -236,11 +241,14 @@
         )
         : null;
 
-    $: blockedTargetShield = state.step !== null &&
-        state.step.interaction === "blocked-target" &&
-        state.step.dim &&
-        state.gameStarted &&
-        targetCssRect !== null;
+    $: inputShieldPath = state.step && metrics && state.gameStarted
+        ? buildTourInputShieldPath(
+            metrics.cssWidth,
+            metrics.cssHeight,
+            state.step.interaction,
+            interactionCutout
+        )
+        : null;
 
     $: ring = ringCutout
         ? buildTourRingGeometry(ringCutout)
@@ -345,20 +353,23 @@
     }
 
     function handleEscapeCapture(event: KeyboardEvent): void {
-        if (!active || !state.closeOnEscape || event.key !== "Escape") return;
+        if (!active || state.suspended || !state.closeOnEscape ||
+            event.key !== "Escape") {
+            return;
+        }
         event.preventDefault();
         event.stopPropagation();
         endTour("skipped");
     }
 
-    function handleDimmerPointerDown(event: PointerEvent): void {
-        if (!active || event.button !== 0) return;
+    function handleInputShieldPointerDown(event: PointerEvent): void {
+        if (!active || state.suspended || event.button !== 0) return;
         event.preventDefault();
         focusController.refocusCurrent();
     }
 
     function handleKeyDown(event: KeyboardEvent): void {
-        if (!active) return;
+        if (!active || state.suspended) return;
 
         const target = event.target;
         const focusInsideOverlay = overlayRoot !== undefined &&
@@ -387,7 +398,7 @@
 
 <svelte:window on:keydown={handleKeyDown} />
 
-{#if active && state.step && metrics}
+{#if active && !state.suspended && state.step && metrics}
     <div
         class="tour-root"
         class:pre-start={preStart}
@@ -431,23 +442,20 @@
 
             {#if spotlightPath}
                 <path
-                    class={`tour-dimmer${state.step.interaction === "passthrough" ? " pointer-none" : ""}`}
+                    class="tour-dimmer"
                     d={spotlightPath}
                     fill-rule="evenodd"
                     style={`fill:${state.step.dimColor};`}
-                    on:pointerdown={handleDimmerPointerDown}
                 />
             {/if}
 
-            {#if blockedTargetShield}
-                <rect
+            {#if inputShieldPath}
+                <path
                     class="tour-input-shield"
-                    x="0"
-                    y="0"
-                    width={metrics.cssWidth}
-                    height={metrics.cssHeight}
+                    d={inputShieldPath}
                     fill="transparent"
-                    on:pointerdown={handleDimmerPointerDown}
+                    fill-rule="evenodd"
+                    on:pointerdown={handleInputShieldPointerDown}
                 />
             {/if}
 
@@ -620,10 +628,6 @@
 
     .tour-dimmer {
         fill: var(--tour-dim);
-        pointer-events: auto;
-    }
-
-    .tour-dimmer.pointer-none {
         pointer-events: none;
     }
 

@@ -122,6 +122,30 @@ export class TourFocusController {
     }
 
     /**
+     * Releases focus for tour suspension without clearing pre-tour focus.
+     *
+     * Keeps the tour identity, previous focus, and last step focus mode so a
+     * later resume can reapply focus and a terminal restore can still return to
+     * the original element.
+     */
+    suspend(): void {
+        if (this.activeTourId === null) return;
+
+        this.cancelScheduledFocus();
+        this.focusedStepKey = null;
+
+        const active = document.activeElement;
+        if (
+            active === null ||
+            active === document.body ||
+            active === document.documentElement ||
+            this.overlayContains(active)
+        ) {
+            this.getCanvas()?.focus();
+        }
+    }
+
+    /**
      * Restores focus when a tour ends.
      *
      * If another callback or host has already moved focus to an external

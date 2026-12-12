@@ -426,13 +426,15 @@ full option/state reference.
 | `startTour(options)` | function | Start a guided tour, replacing any active tour. Returns the `TourController` that owns the session when the call returns. |
 | `getActiveTourController()` | function | Returns the active controller, or `null`. |
 | `nextTourStep()` / `previousTourStep()` | function | Advance or rewind the active tour. No-op without an active tour. |
+| `suspendTour(freezeCamera?)` / `resumeTour()` | function | Hide and inert the active tour while keeping it active, then restore it. No-op without an active/suspended tour. |
+| `completeTourStep(stepKey)` | function | Complete the active tour's current host-owned step. The key must match `TourViewState.stepKey`. |
 | `endTour(outcome)` | function | End the active tour as `"finished"` or `"skipped"`. No-op without an active tour. |
 | `skipTour()` / `finishTour()` | function | Thin wrappers for `endTour("skipped")` / `endTour("finished")`. |
 | `destroyTourSession()` | function | Tear down the active tour without finish/skip callbacks (step leave still runs) and reset published state. Use on host teardown. |
 | `TourOverlay` | Svelte component | Full-screen DOM/SVG tour layer. Requires the `canvas` prop. Mount one instance inside a positioned container that exactly covers the canvas. |
-| `TourController` | class | Created by `startTour()`. `next()`, `previous()`, `goTo(authoredIndex)`, `end(outcome)`, `skip()`, `finish()`, `destroy()`, `refresh()`, and `getState()`. Controllers become inert after replacement or teardown. |
+| `TourController` | class | Created by `startTour()`. `next()`, `previous()`, `goTo(authoredIndex)`, `suspend(freezeCamera?)`, `resume()`, `completeHostStep(stepKey)`, `end(outcome)`, `skip()`, `finish()`, `destroy()`, `refresh()`, and `getState()`. Controllers become inert after replacement or teardown. |
 | `TourOptions` | type | Steps, assets, theme, pause, camera, control/interaction/keyboard defaults, and callbacks. |
-| `TourStep` | type | One target, Markdown card, controls, interaction mode, keyboard focus, highlight/pointer options, graphics, camera, and callbacks. |
+| `TourStep` | type | One target, Markdown card, controls, interaction/completion mode, keyboard focus, highlight/pointer options, graphics, camera, and callbacks. |
 | `TourResolvedStep` | type | A step with defaults, controls, and graphics/Markdown resolved; exposed as `TourViewState.step`. |
 | `TourEndOutcome` | type | `"finished"` or `"skipped"`. |
 | `TourStatus` | type | `"idle"`, `"active"`, `"finished"`, `"skipped"`, `"replaced"`, or `"destroyed"`. |
@@ -457,6 +459,7 @@ full option/state reference.
 | `TourPointerStyle` | type | `"arrow"`, `"line"`, or `"chevron"`. |
 | `TourPointerMotion` | type | `"none"`, `"pulse"`, `"travel"`, or `"bounce"`. |
 | `TourInteractionMode` | type | `"blocked"`, `"blocked-target"`, `"target"`, or `"passthrough"`. |
+| `TourCompletionPolicy` | type | `"auto"` or `"host"`. |
 | `TourCameraMode` | type | `"reveal"` or `"none"`. |
 | `TourStepCameraOptions` | type | Per-step `mode`, `margin`, `animate`, and `durationMs`. |
 | `TourCameraExitPosition` | type | `"leave"` or `"restore"`. |
@@ -2200,7 +2203,9 @@ advance.
 
 **In this section:** [Programmatic control and state](#programmatic-control-and-state) ·
 [Callbacks](#callbacks) · [Targets](#targets) ·
-[Interaction](#interaction-and-target-press) · [Keyboard focus](#keyboard-focus) ·
+[Interaction](#interaction-and-target-press) ·
+[Host completion](#host-completion) · [Tour suspension](#tour-suspension) ·
+[Keyboard focus](#keyboard-focus) ·
 [Camera](#camera) · [Pause and Escape](#pause) · [Controls](#controls) ·
 [Markdown and images](#markdown-and-images) ·
 [Graphics and theme](#graphics-and-theme) ·
@@ -2268,12 +2273,15 @@ surface:
 ```typescript
 import {
     activeTourState,
+    completeTourStep,
     destroyTourSession,
     endTour,
     getActiveTourController,
     nextTourStep,
     previousTourStep,
+    resumeTour,
     startTour,
+    suspendTour,
 } from "./lib/tour/tour-session";
 import type { TourController } from "./lib/tour/tour-controller";
 import type {
@@ -2294,6 +2302,9 @@ controller.next();
 controller.previous();
 controller.goTo(2);       // zero-based authored step index
 controller.refresh();     // re-resolve the current target
+controller.suspend();     // hide and inert the tour while the game runs
+controller.resume();      // restore the same step
+controller.completeHostStep(controller.getState().stepKey); // host-owned step
 controller.end("finished");
 ```
 
@@ -2302,6 +2313,11 @@ Or use the session-level helper:
 ```typescript
 endTour("skipped");
 ```
+
+`suspendTour()` and `resumeTour()` hide and inert the active tour without ending
+it. `completeTourStep(stepKey)` completes a step authored with
+`completion: "host"`. The session helpers act on whichever tour is active; if a
+replacement race is possible, call the controller methods instead.
 
 Calling `startTour()` again replaces the old tour. The old controller no longer
 owns the session and its public methods become no-ops after teardown; use
@@ -2368,12 +2384,14 @@ host as well if you tear down the session independently. Do not call
 | `effectiveStepCount` | Steps currently considered eligible. Missing future targets can reduce this. |
 | `stepKey` | Stable identity for the attached entry. Empty when no step is attached. It changes on entry/re-entry, not on target movement or `refresh()`. |
 | `step` | Resolved step snapshot, or `null`. Treat it as read-only. |
-| `targetScreenRect` | Current target rectangle in canvas pixels, or `null`. |
-| `targetBoardRect` | Current target rectangle in board units, or `null`. |
+| `targetScreenRect` | Current target rectangle in canvas pixels, or `null`. For a host step with `targetLost`, this is the last known anchor rectangle. |
+| `targetBoardRect` | Current target rectangle in board units, or `null`. For a host step with `targetLost`, this is the last known anchor rectangle. |
 | `canGoBack` | Whether Back has an effective previous step. |
-| `canGoNext` | Whether the controller is active. The Next/Finish label uses `effectiveStepCount`. |
+| `canGoNext` | Whether the controller is active. The Next/Finish label uses `effectiveStepCount`. This does not mean the surface is visible; check `suspended` separately. |
 | `progress` | Effective progress in `0..1`, or `0` without a step. |
 | `gameStarted` | Whether the engine’s click-to-begin/loading phase has completed. |
+| `suspended` | Whether the tour surface is hidden and inert while the tour stays active. |
+| `targetLost` | Whether the current host step's target is currently unresolved. The published rectangles retain the last known anchor. |
 | `closeOnEscape` | Resolved `closeOnEscape` policy. |
 
 Use `stepIndex` for authored callbacks and `stepPosition` for display.
@@ -2470,15 +2488,18 @@ declared space, or `null` when the target is unavailable.
 
 ### Interaction and target press
 
-`interaction` controls both spotlight visibility and input arbitration:
+`interaction` controls input arbitration independently of the dimmer:
 
-- `"blocked"` — solid dimmer with no target hole; canvas input is blocked and
-  only the card controls work.
+- `"blocked"` — canvas input is blocked everywhere; the dimmer has no target
+  hole, and only the card controls work.
 - `"blocked-target"` — the target hole is visible, but canvas input is blocked
   everywhere, including inside the hole. This is the read-only highlight mode.
 - `"target"` — the target is a real click-through hole; the rest is blocked.
-- `"passthrough"` — only the card/controls capture input; the game remains
-  interactive.
+- `"passthrough"` — no input shield; only the card/controls capture input and
+  the game remains interactive.
+
+The dimmer is visual only. A transparent input shield is derived from
+`interaction`; `dim: false` hides the dimmer but does not disable the shield.
 
 Use highlighting for look-only steps. `"blocked-target"` shows the target
 without making it clickable; pair it with `highlight` and leave `pointer`
@@ -2493,12 +2514,14 @@ press advancement.
 
 The spotlight/input hole uses the target's raw rectangle. `highlight.shape` and
 `highlight.padding` style the decorative ring; they do not change the press
-region. `"blocked"` renders a solid dimmer with no hole, while
-`"blocked-target"` renders the hole with a transparent full-screen input shield
-above it. The shield blocks the canvas but not the card.
+region. With the dimmer enabled, `"blocked"` renders a solid dimmer with no
+hole, while `"blocked-target"` renders the hole with a transparent full-screen
+input shield above it. The shield blocks the canvas but not the card and is
+present even when `dim: false`.
 
 `blocked-target` requires a target. Without one it falls back to `blocked` when
-a card exists, or `passthrough` when it does not.
+a card exists, or `passthrough` when it does not. The same fallback applies to
+`target` without a target.
 
 The read-only ring is distinct from the normal target ring. It defaults to a
 muted, thin ring with no glow or pulse. Customize the theme default with
@@ -2534,16 +2557,126 @@ Target press uses the visual target rectangle by default. If a target's visible
 bounds are larger than its game hitbox, set `targetBounds: "hitbox"` for exact
 press alignment.
 
-`dim: false` removes the dimmer and input shield. Non-passthrough interactions
-degrade to `"passthrough"` in this case, so `blocked-target` requires an active
-dimmer. This is useful for a final camera-only step.
+`dim: false` removes only the dimmer. It does not change `interaction`; explicit
+blocking modes still render the input shield. If `interaction` is omitted and
+`dim` is false, the step defaults to `"passthrough"`. Use this for action
+sequences where the board must stay legible while the tour still blocks input.
+A configured `backdrop` is separate from the dimmer and can still obscure the
+board.
+
+Migration note: tours that relied on `dim: false` forcing passthrough should
+keep `interaction` omitted or set it explicitly to `"passthrough"`. Explicit
+blocking interactions are now honored instead of being rewritten.
 
 Before the engine's click-to-begin screen has been dismissed, the overlay is
 visible but non-interactive so the begin click always reaches the canvas.
 
-If a press begins on the canvas and its release is captured by the dimmer or
-card, the tour asks the engine to cancel the press. The game does not receive a
-synthetic click, and pressed buttons/tooltips/drags are released.
+If a press begins on the canvas and its release is captured by the input shield
+or card, the tour asks the engine to cancel the press. The game does not receive
+a synthetic click, and pressed buttons/tooltips/drags are released.
+
+### Host completion
+
+Set `completion: "host"` when the tour must wait for a game action before moving
+on. A host-owned step:
+
+- disables target-press and camera-settled advancement;
+- remains effective even without a Next control or automatic path;
+- keeps Next, Back, Skip, keyboard, and Escape as manual escape hatches.
+
+Complete the step with the `stepKey` from the published state:
+
+```typescript
+const controller = startTour({
+    steps: [
+        {
+            target: weed,
+            markdown: "Cut the highlighted weed.",
+            interaction: "target",
+            completion: "host",
+        },
+    ],
+});
+
+// Later, when the game action and board update have finished:
+const state = controller.getState();
+if (state.step?.completion === "host") {
+    controller.completeHostStep(state.stepKey);
+}
+```
+
+The session helper is equivalent:
+
+```typescript
+import { activeTourState, completeTourStep } from "./lib/tour/tour-session";
+import { get } from "svelte/store";
+
+completeTourStep(get(activeTourState).stepKey);
+```
+
+`stepKey` is required and must match the current published step. A stale or
+duplicate key is ignored, so a delayed completion cannot skip a later host step.
+A completion issued during a step transition is queued once and retried after
+the transition.
+
+After a host step is entered, it is anchored to its last known target geometry.
+If the target is destroyed, hidden, or otherwise becomes unresolved, the step
+does **not** skip. `targetLost` becomes `true`, the published target rectangles
+retain the last known anchor, and `completeTourStep(stepKey)` still works. This is
+what lets an action consume its own target and still finish the step explicitly.
+
+Target loss before entry is different: a host step whose target is missing when
+navigation tries to enter it is skipped through the normal missing-target path.
+A host step with no target has no anchor and `targetLost` remains `false`.
+
+A host step with no card and no target is a valid pure wait, but it renders no
+visible surface and will wait indefinitely if the host never completes it. Give
+it a card, an explicit interaction, or a manual escape.
+
+### Tour suspension
+
+`suspendTour()` hides the tour surface and makes it inert while leaving the tour
+active. The dimmer, card, controls, input shield, and pointer disappear; input
+and focus return to the game; target press, camera-settled advancement, and
+Escape are suppressed. Step index, resolved step, target geometry, and camera
+snapshot are preserved.
+
+```typescript
+import { resumeTour, suspendTour } from "./lib/tour/tour-session";
+
+suspendTour();          // camera may continue hidden
+// or: suspendTour(true); // freeze camera updates instead
+// ...game animation and board update...
+resumeTour();           // restore the same step
+```
+
+Suspension persists across `next`, `previous`, `goTo`, `refresh`, and
+`completeHostStep`; only `resumeTour()` reveals the surface again. Do not unmount
+`TourOverlay` to suspend it; unmounting destroys the tour session. A normal step
+may still change or be skipped during resume if its target disappeared, and a
+normal `advanceOnCameraSettled` step may advance as soon as the tour resumes.
+Host-owned steps use their last known target anchor instead, so a target that
+disappeared during the action does not skip the step or block completion. A host
+step never advances from target press or camera settling.
+
+Suspension does not pause or resume the game. If the tour was started with
+`pause: true`, the game stays paused while suspended, so do not combine a
+tour-owned pause with an action sequence that needs the game to run.
+
+Suspending detaches the tour input bridge without canceling an in-flight canvas
+press. The bridge clears its local tracking and leaves the press to the engine;
+it does not synthesize a click or cancel the game's pointer state.
+
+The typical action-step flow is:
+
+1. Show the step with `completion: "host"` and an interaction that lets the
+   player act.
+2. The player acts; the game starts its animation.
+3. `suspendTour()` so the tour is unobstructed.
+4. The animation and board update finish.
+5. `completeTourStep(stepKey)` and `resumeTour()`, using the step's published
+   `stepKey`.
+6. The next card appears over the updated board.
 
 ### Keyboard focus
 
@@ -2616,6 +2749,11 @@ will not resume a pause that was replaced by an external pause during the tour.
 Pausing freezes game simulation, so interactive steps that need the game to
 react should leave pausing off.
 
+Tour suspension is separate from game pause. Suspending the tour does not pause
+or resume the game, and a tour-owned game pause remains in effect while the tour
+is suspended. For action sequences that need the game to animate, leave
+`pause: false` and use `suspendTour()`/`resumeTour()` instead.
+
 `closeOnEscape` defaults to `true`. When true, the tour captures Escape before
 the canvas and the game does not receive it. Set it to `false` if the game needs
 Escape while a tour is active; the tour then does not consume Escape. Whether
@@ -2656,7 +2794,8 @@ Skip is **automatically hidden on the final effective step**. A tour-level
 `controls: false` on the tour or a step is a hard off and cannot be overridden.
 
 Hiding Next can make a step ineffective if there is no other advance path.
-Target press, `advanceOnCameraSettled`, and `keyboard: "tour"` still count.
+Target press, `advanceOnCameraSettled`, `keyboard: "tour"`, and
+`completion: "host"` still count.
 
 The theme styles all buttons and a step can override its own buttons:
 
@@ -2862,12 +3001,13 @@ Pointer motion is suppressed by `prefers-reduced-motion`.
 | `targetBounds` | `"visual"` | `"hitbox"` uses the object’s hitbox for the ring, hole, target press, and camera target. |
 | `markdown` | `""` | Trusted card Markdown. A non-empty value or media creates a card. |
 | `placement` | `"auto"` | `auto`, `top`, `bottom`, `left`, `right`, or `center`. `auto` tries bottom, top, right, then left before scoring overflow. `center` is used for explicit center placement, no target, or an offscreen target; otherwise the best side placement is clamped into the viewport. |
-| `interaction` | inferred | Step value, then `TourOptions.interaction`, then inferred: target → target, card → blocked, otherwise passthrough. `blocked-target` requires a target; without one it falls back to blocked/passthrough. |
-| `advanceOnTargetPress` | `true` when target + target/passthrough | Advances after a recognized canvas click inside the target. `blocked` and `blocked-target` disable it. |
-| `advanceOnCameraSettled` | `false` | Advance when the step camera settles. With no camera movement this is effectively immediate. |
+| `interaction` | inferred | Step value, then `TourOptions.interaction`, then inferred: with `dim: false` → passthrough; otherwise target → target, card → blocked, otherwise passthrough. Explicit values win. `target`/`blocked-target` without a target fall back to blocked when a card exists, otherwise passthrough, with a warning. |
+| `completion` | `"auto"` | `"auto"` or `"host"`. Host completion disables target-press/camera-settled advancement and waits for `completeTourStep(stepKey)`. After entry, a lost target is anchored to its last known geometry instead of skipping the step. |
+| `advanceOnTargetPress` | `true` when target + target/passthrough | Advances after a recognized canvas click inside the target. `blocked` and `blocked-target` disable it; host completion forces it off. |
+| `advanceOnCameraSettled` | `false` | Advance when the step camera settles. With no camera movement this is effectively immediate; host completion forces it off. |
 | `highlight` | enabled for targets | `false` or `TourHighlightOptions`. Decorative only; does not change the input hole. `blocked-target` inherits `theme.readOnlyHighlight` unless overridden. |
 | `pointer` | disabled | `true` or `TourPointerOptions` enables an action cue; omit or `false` for look-only. Do not use with `blocked-target`. |
-| `dim` | `true` when target or card | `false` removes the dimmer/input shield and forces passthrough if a blocker was inferred. |
+| `dim` | `true` when target or card | Visual only. `false` hides the dimmer but does not change `interaction`; explicit blocking modes still render the input shield. |
 | `dimColor` | theme `dimColor` | CSS color override for this step's dim layer; ignored when `dim` is false. |
 | `controls` | tour defaults | Per-step Back/Next/Skip/progress visibility and labels. `false` is a hard off. |
 | `controlsStyle` | theme defaults | Per-step Back/Skip/Next button style overrides. |
@@ -2886,10 +3026,10 @@ Pointer motion is suppressed by `prefers-reduced-motion`.
 | `steps` | required | Ordered authored steps. |
 | `assets` | `{}` | `InlineImageMap` used by Markdown inline images and `{ asset }` graphics. |
 | `theme` | built-in theme | See the theme table above. |
-| `pause` | `false` | Pause the game for the whole tour. Interactive steps usually need this off. |
+| `pause` | `false` | Pause the game for the whole tour. Independent of tour suspension; interactive/action steps usually need this off. |
 | `camera` | built-in camera defaults | Tour camera defaults plus `exitPosition`/`exitFollow`. |
 | `controls` | enabled | Tour-wide defaults for Back/Next/Skip/progress visibility and labels. |
-| `interaction` | inferred per step | Tour-wide default for steps that do not set `interaction`. `blocked-target` still requires a target. |
+| `interaction` | inferred per step | Tour-wide default for steps that do not set `interaction`. `blocked-target` still requires a target. A step with `dim: false` and no explicit interaction defaults to passthrough. |
 | `keyboard` | `"auto"` | Tour-wide default for steps that do not set `keyboard`. |
 | `closeOnEscape` | `true` | Capture Escape before the canvas and skip the tour. `false` does not consume Escape; the game receives it only if focus is on the game/canvas. |
 | `onStart` | none | Tour started. |
@@ -2906,8 +3046,15 @@ Live, visible objects whose bounds are temporarily zero-size are retried for a
 few frames before being skipped. If no effective step remains forward, the tour
 finishes normally; Back with no previous effective step leaves the current step
 in place. Steps with no useful target, content, camera action, or way to advance
-are also skipped. Those structurally empty steps are skipped without
-`onTargetMissing`; that callback is only for target resolution failures.
+are also skipped, except steps with `completion: "host"`, which stay effective
+until the host completes them. Those structurally empty normal steps are skipped
+without `onTargetMissing`; that callback is only for target resolution failures.
+
+Committed host steps are the exception to post-entry target skipping. Once
+entered, a host step keeps its last known target anchor, publishes
+`targetLost: true`, and waits for `completeTourStep()`. Missing targets are still
+skipped when navigation tries to enter the step; the anchor only protects a step
+that is already current.
 
 Back scans backward to the previous effective step instead of re-entering the
 current step. `TourViewState.stepCount` remains the authored count;
@@ -2916,9 +3063,9 @@ the Next/Finish label. A future target that is missing is not known until
 navigation reaches it, so the effective denominator can shrink. Once a step is
 skipped, it is not reinserted if its target appears later.
 
-`TourViewState` also exposes `tourId` and `stepKey` so hosts can key focus or UI
-state by tour/step identity. See [Callbacks](#callbacks) for callback ordering
-and transition-lock rules.
+`TourViewState` also exposes `tourId`, `stepKey`, and `targetLost` so hosts can
+key focus or UI state by tour/step identity and detect an anchored host target.
+See [Callbacks](#callbacks) for callback ordering and transition-lock rules.
 
 ### Common pitfalls
 
@@ -2931,9 +3078,18 @@ and transition-lock rules.
   `targetBounds: "hitbox"` when visible bounds and the clickable area differ.
 - Interactive steps usually need `pause: false`; pausing freezes the game logic
   that may be expected to react.
-- `dim: false` removes the input shield and forces `passthrough`. Do not combine
-  it with `interaction: "blocked"` expecting the full-screen overlay to block the
-  game; the card still captures input over its own area.
+- `dim: false` hides only the dimmer. Explicit `interaction` values still render
+  the input shield; omit `interaction` to get passthrough. A configured
+  `backdrop` is independent of the dimmer and can still obscure the board.
+- `completion: "host"` needs a matching `stepKey` and an explicit
+  `completeTourStep()` call. A host step with no card/target and no completion
+  will wait indefinitely.
+- A host step that consumes its own target (for example, cutting a weed) keeps
+  its last known anchor and sets `targetLost`. Complete the step explicitly; it
+  is not skipped after entry. A target that is missing before entry is still
+  skipped.
+- `suspendTour()` is not teardown and does not pause the game. It hides the
+  surface until `resumeTour()`; suspension persists across step changes.
 - `controls: false` removes Back/Next/Skip/progress. Give the step a keyboard
   advance path, target press, or `advanceOnCameraSettled`, or it will be skipped
   as having no way to advance.

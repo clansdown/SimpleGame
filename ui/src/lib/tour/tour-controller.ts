@@ -1,3 +1,4 @@
+import type { GameObject } from "../gameclasses";
 import {
     isGameStarted,
     onCanvasClick,
@@ -10,6 +11,7 @@ import {
     renderTourMarkdown,
 } from "./tour-markdown";
 import {
+    isGameObjectTarget,
     isTourTargetRetryable,
     projectTourTarget,
     resolveTourTarget,
@@ -34,6 +36,7 @@ import type {
     ResolvedTourHighlight,
     ResolvedTourPointer,
     ResolvedTourTheme,
+    TourCompletionPolicy,
     TourControlsOptions,
     TourEndOutcome,
     TourInteractionMode,
@@ -41,6 +44,7 @@ import type {
     TourResolvedStep,
     TourStatus,
     TourStep,
+    TourTarget,
     TourViewState,
     TourRect,
 } from "./tour-types";
@@ -61,6 +65,8 @@ export const INITIAL_TOUR_VIEW_STATE: TourViewState = {
     canGoNext: false,
     progress: 0,
     gameStarted: false,
+    suspended: false,
+    targetLost: false,
     closeOnEscape: true,
 };
 
@@ -75,6 +81,20 @@ type PendingTargetWait = {
     resolved: TourResolvedStep;
     attempts: number;
     direction: StepDirection;
+};
+
+/**
+ * Last known target state for a committed host-owned step.
+ *
+ * The anchor keeps the step's visual/input geometry independent of the live
+ * target object. The weak reference does not keep the target alive; the
+ * authored step remains the strong owner.
+ */
+type TourHostTargetAnchor = {
+    weakTarget: WeakRef<GameObject> | null;
+    resolution: TourTargetResolution;
+    screenRect: TourRect | null;
+    boardRect: TourRect | null;
 };
 
 type StepCandidate = {
@@ -176,6 +196,13 @@ export class TourController {
     private lastStateKey: string = "";
     private clickSubscriptionToken: number = 0;
     private pendingTargetWait: PendingTargetWait | null = null;
+    private suspended: boolean = false;
+    private suspendFreezeCamera: boolean = false;
+    private resumeQueued: boolean = false;
+    private resumeToken: number = 0;
+    private hostCompletionQueued: boolean = false;
+    private hostTargetAnchor: TourHostTargetAnchor | null = null;
+    private targetLost: boolean = false;
 
     /**
      * @param options - Tour configuration
@@ -222,6 +249,13 @@ export class TourController {
         if (this.status !== "idle") return;
 
         this.status = "active";
+        this.suspended = false;
+        this.suspendFreezeCamera = false;
+        this.resumeQueued = false;
+        this.resumeToken++;
+        this.hostCompletionQueued = false;
+        this.hostTargetAnchor = null;
+        this.targetLost = false;
         this.withAdvanceLock(() => {
             this.publishState();
             if (this.status !== "active") return;
@@ -376,13 +410,130 @@ export class TourController {
      * Re-resolves the current target and publishes the result.
      *
      * This is a no-op for terminal controllers and while a transition is being
-     * committed. Use `getState()` inside entry callbacks.
+     * committed. Use `getState()` inside entry callbacks. It may run while the
+     * tour is suspended; a missing non-retryable target can still skip or
+     * advance the step, and suspension is preserved.
      */
     refresh(): void {
         if (this.status !== "active" || this.advancing) return;
         this.refreshTargetGeometry();
         if (this.status !== "active") return;
         this.publishState();
+    }
+
+    /**
+     * Suspends the tour surface while keeping the tour active.
+     *
+     * While suspended the overlay is hidden, input and focus are released, and
+     * automatic advancement is suppressed. Step, target, and camera state are
+     * preserved.
+     *
+     * @param freezeCamera - Whether camera updates are held until resume
+     */
+    suspend(freezeCamera: boolean = false): void {
+        if (this.status !== "active") return;
+
+        this.resumeToken++;
+        this.resumeQueued = false;
+
+        if (this.suspended) return;
+
+        if (this.options.pause) {
+            console.warn(
+                "[Tour] Suspending a tour that owns a game pause; the game remains paused"
+            );
+        }
+
+        this.suspended = true;
+        this.suspendFreezeCamera = freezeCamera;
+        if (freezeCamera && this.frameHandle !== null) {
+            cancelAnimationFrame(this.frameHandle);
+            this.frameHandle = null;
+        } else if (!freezeCamera && !this.camera.isSettled()) {
+            this.scheduleFrame();
+        }
+        this.publishState();
+    }
+
+    /**
+     * Resumes a suspended tour surface and reattaches input/focus through the
+     * published state.
+     */
+    resume(): void {
+        if (this.status !== "active" || !this.suspended) return;
+
+        if (this.advancing) {
+            if (this.resumeQueued) return;
+            this.resumeQueued = true;
+            const token = this.resumeToken;
+            Promise.resolve().then(() => {
+                this.resumeQueued = false;
+                if (token !== this.resumeToken) return;
+                this.resume();
+            });
+            return;
+        }
+
+        const previousEpoch = this.stepEpoch;
+        this.suspended = false;
+        this.suspendFreezeCamera = false;
+        this.refreshTargetGeometry();
+        if (this.status !== "active" || this.suspended) return;
+        this.publishState();
+        this.resumeAfterSuspension(previousEpoch);
+    }
+
+    /**
+     * Restores camera and frame work after the surface has been resumed.
+     *
+     * @param previousEpoch - Step epoch captured before target refresh
+     */
+    private resumeAfterSuspension(previousEpoch: number): void {
+        if (this.status !== "active" || this.suspended) return;
+
+        if (this.stepEpoch === previousEpoch) {
+            this.refreshCameraReveal();
+            if (this.status !== "active" || this.suspended) return;
+        }
+
+        this.resumeAutoAdvanceIfSettled();
+        if (this.status !== "active" || this.suspended) return;
+
+        this.scheduleFrame();
+    }
+
+    /**
+     * Completes the current host-owned step.
+     *
+     * The call is validated against the published `stepKey` so a delayed or
+     * duplicate completion cannot complete a later host step. A call made
+     * during a step transition is queued once and retried after the transition.
+     *
+     * @param stepKey - Published step identity
+     * @returns True when the completion was accepted
+     */
+    completeHostStep(stepKey: string): boolean {
+        if (this.status !== "active" || stepKey.length === 0) return false;
+        if (this.pendingTargetWait) return false;
+
+        const step = this.resolvedStep;
+        if (!step || step.completion !== "host") return false;
+        if (stepKey !== this.state.stepKey) return false;
+
+        if (this.advancing) {
+            if (this.hostCompletionQueued) return true;
+            this.hostCompletionQueued = true;
+            Promise.resolve().then(() => {
+                this.hostCompletionQueued = false;
+                if (this.status === "active" && !this.advancing) {
+                    this.completeHostStep(stepKey);
+                }
+            });
+            return true;
+        }
+
+        this.next();
+        return true;
     }
 
     /**
@@ -433,6 +584,14 @@ export class TourController {
      */
     private handleFrame(now: number): void {
         if (this.status !== "active") return;
+
+        if (this.suspended) {
+            if (!this.suspendFreezeCamera && !this.camera.isSettled()) {
+                this.camera.update(now);
+                this.scheduleFrame();
+            }
+            return;
+        }
 
         this.pause.update();
         if (this.status !== "active") return;
@@ -578,6 +737,13 @@ export class TourController {
         const token = this.autoAdvanceToken;
 
         this.applyTargetResolution(candidate.resolution);
+        this.targetLost = false;
+        this.hostTargetAnchor = candidate.resolved.completion === "host"
+            ? this.createHostTargetAnchor(
+                candidate.resolved.target,
+                candidate.resolution
+            )
+            : null;
         this.publishState();
         if (this.status !== "active" || this.stepEpoch !== epoch) return;
 
@@ -592,7 +758,9 @@ export class TourController {
         safeCall(() => this.options.onStepEnter?.(source, candidate.index));
         if (this.status !== "active" || this.stepEpoch !== epoch) return;
 
-        if (targetBoard && cameraOptions.mode === "reveal") {
+        if (this.suspended) {
+            this.camera.cancelSettledCallback();
+        } else if (targetBoard && cameraOptions.mode === "reveal") {
             this.camera.reveal(
                 targetBoard,
                 cameraOptions,
@@ -613,7 +781,11 @@ export class TourController {
      */
     private detachCurrentStep(): LeftStep | null {
         const step = this.resolvedStep;
-        if (!step) return null;
+        if (!step) {
+            this.hostTargetAnchor = null;
+            this.targetLost = false;
+            return null;
+        }
 
         const left: LeftStep = {
             source: step.source,
@@ -626,6 +798,8 @@ export class TourController {
         this.targetResolution = null;
         this.targetScreenRect = null;
         this.targetBoardRect = null;
+        this.hostTargetAnchor = null;
+        this.targetLost = false;
         this.stepEpoch++;
         return left;
     }
@@ -784,11 +958,18 @@ export class TourController {
             this.targetResolution = null;
             this.targetScreenRect = null;
             this.targetBoardRect = null;
+            this.targetLost = false;
             return;
         }
 
         if (this.pendingTargetWait) return;
 
+        if (step.completion === "host") {
+            this.refreshHostTargetGeometry(step);
+            return;
+        }
+
+        this.targetLost = false;
         const resolution = resolveTourTarget(step.target, step.targetBounds);
         if (!resolution) {
             this.targetResolution = null;
@@ -831,6 +1012,101 @@ export class TourController {
     }
 
     /**
+     * Refreshes a committed host step's target without allowing target loss to
+     * skip or block the step.
+     *
+     * @param step - Active host step
+     */
+    private refreshHostTargetGeometry(step: TourResolvedStep): void {
+        const resolution = this.resolveHostTarget(step);
+        if (resolution) {
+            this.applyTargetResolution(resolution);
+            this.targetLost = false;
+            this.hostTargetAnchor = this.createHostTargetAnchor(
+                step.target,
+                resolution
+            );
+            return;
+        }
+
+        const anchor = this.hostTargetAnchor;
+        if (anchor) {
+            this.targetResolution = anchor.resolution;
+            const projection = projectTourTarget(anchor.resolution);
+            this.targetScreenRect = projection?.screenRect ??
+                anchor.screenRect;
+            this.targetBoardRect = projection?.boardRect ?? anchor.boardRect;
+            this.hostTargetAnchor = {
+                ...anchor,
+                screenRect: this.targetScreenRect,
+                boardRect: this.targetBoardRect,
+            };
+        } else {
+            this.targetResolution = null;
+            this.targetScreenRect = null;
+            this.targetBoardRect = null;
+        }
+        this.targetLost = true;
+    }
+
+    /**
+     * Resolves a host step target through its weak anchor when available.
+     *
+     * @param step - Active host step
+     * @returns Native target resolution, or null when unavailable
+     */
+    private resolveHostTarget(
+        step: TourResolvedStep
+    ): TourTargetResolution | null {
+        const weakTarget = this.hostTargetAnchor?.weakTarget;
+        if (weakTarget) {
+            const target = weakTarget.deref();
+            if (!target) return null;
+            return resolveTourTarget(target, step.targetBounds);
+        }
+
+        if (!step.target) return null;
+        return resolveTourTarget(step.target, step.targetBounds);
+    }
+
+    /**
+     * Creates or refreshes the anchor for a committed host step.
+     *
+     * @param target - Authored host target
+     * @param resolution - Current native resolution
+     * @returns Host anchor, or null without a target/resolution
+     */
+    private createHostTargetAnchor(
+        target: TourTarget | null,
+        resolution: TourTargetResolution | null
+    ): TourHostTargetAnchor | null {
+        if (!target || !resolution) return null;
+
+        return {
+            weakTarget: this.getOrCreateHostWeakTarget(target),
+            resolution,
+            screenRect: this.targetScreenRect,
+            boardRect: this.targetBoardRect,
+        };
+    }
+
+    /**
+     * Returns the anchor's weak target reference, creating it when possible.
+     *
+     * @param target - Authored host target
+     * @returns Weak GameObject reference, or null
+     */
+    private getOrCreateHostWeakTarget(
+        target: TourTarget
+    ): WeakRef<GameObject> | null {
+        const existing = this.hostTargetAnchor?.weakTarget;
+        if (existing) return existing;
+        if (!isGameObjectTarget(target)) return null;
+        if (typeof WeakRef !== "function") return null;
+        return new WeakRef(target);
+    }
+
+    /**
      * Applies a target resolution to the current geometry fields.
      *
      * @param resolution - Native target resolution
@@ -856,6 +1132,7 @@ export class TourController {
      */
     private refreshCameraReveal(): void {
         if (this.status !== "active" || this.advancing) return;
+        if (this.suspended) return;
         const step = this.resolvedStep;
         if (!step || !this.targetBoardRect || step.camera.mode !== "reveal") {
             return;
@@ -874,9 +1151,11 @@ export class TourController {
      * backward navigation leaves the same step current.
      */
     private resumeAutoAdvanceIfSettled(): void {
-        if (this.status !== "active" || this.pendingTargetWait) return;
+        if (this.status !== "active" || this.suspended) return;
+        if (this.pendingTargetWait) return;
         const step = this.resolvedStep;
-        if (!step || !step.advanceOnCameraSettled) return;
+        if (!step || step.completion === "host") return;
+        if (!step.advanceOnCameraSettled) return;
         if (!this.camera.isSettled()) return;
         this.completeAutoAdvance(this.autoAdvanceToken);
     }
@@ -889,9 +1168,11 @@ export class TourController {
     private completeAutoAdvance(token: number): void {
         if (token !== this.autoAdvanceToken) return;
         if (this.status !== "active") return;
+        if (this.suspended) return;
 
         const step = this.resolvedStep;
-        if (!step || !step.advanceOnCameraSettled) return;
+        if (!step || step.completion === "host") return;
+        if (!step.advanceOnCameraSettled) return;
         if (this.pendingTargetWait) return;
         if (!this.camera.isSettled()) return;
 
@@ -910,12 +1191,14 @@ export class TourController {
      */
     private handleCanvasClick(info: CanvasClickInfo): void {
         if (this.status !== "active" || this.advancing) return;
+        if (this.suspended) return;
         if (this.pendingTargetWait) return;
         if (!isGameStarted()) return;
         if (info.button !== 0) return;
 
         const step = this.resolvedStep;
-        if (!step || !step.target || !step.advanceOnTargetPress) return;
+        if (!step || step.completion === "host") return;
+        if (!step.target || !step.advanceOnTargetPress) return;
         if (!tourInteractionPassesCanvasInput(step.interaction)) return;
         if (!this.targetScreenRect) return;
 
@@ -958,6 +1241,8 @@ export class TourController {
             step?.controls.progress ?? false,
             step?.keyboard ?? "",
             isGameStarted(),
+            this.suspended,
+            this.targetLost,
             this.options.closeOnEscape ?? true,
         ].join("|");
 
@@ -981,6 +1266,8 @@ export class TourController {
                 ? Math.min(1, (stepPosition + 1) / effectiveStepCount)
                 : 0,
             gameStarted: isGameStarted(),
+            suspended: this.suspended,
+            targetLost: this.targetLost,
             closeOnEscape: this.options.closeOnEscape ?? true,
         };
         this.publish(this.state);
@@ -994,6 +1281,14 @@ export class TourController {
     private finishWithStatus(
         status: "finished" | "skipped" | "replaced" | "destroyed"
     ): void {
+        this.suspended = false;
+        this.suspendFreezeCamera = false;
+        this.resumeQueued = false;
+        this.resumeToken++;
+        this.hostCompletionQueued = false;
+        this.hostTargetAnchor = null;
+        this.targetLost = false;
+
         if (this.status !== "active") {
             this.status = status;
             return;
@@ -1059,25 +1354,43 @@ export class TourController {
         const dim = step.dim ?? (hasCard || target !== null);
         let interaction = step.interaction ??
             this.options.interaction ??
-            (target ? "target" : hasCard ? "blocked" : "passthrough");
+            (dim
+                ? (target ? "target" : hasCard ? "blocked" : "passthrough")
+                : "passthrough");
         if (
             (interaction === "target" || interaction === "blocked-target") &&
             !target
         ) {
+            console.warn(
+                "[Tour] Target interaction requires a target; using fallback"
+            );
             interaction = hasCard ? "blocked" : "passthrough";
         }
-        if (!dim && interaction !== "passthrough") {
-            console.warn("[Tour] Hidden dimmer cannot block input; using passthrough");
-            interaction = "passthrough";
+
+        const completion: TourCompletionPolicy = step.completion ?? "auto";
+        if (
+            completion === "host" &&
+            (step.advanceOnTargetPress === true ||
+                step.advanceOnCameraSettled === true)
+        ) {
+            console.warn(
+                "[Tour] Host-completed steps ignore automatic advance flags"
+            );
         }
 
-        let advanceOnTargetPress = step.advanceOnTargetPress ??
-            (target !== null && tourInteractionPassesCanvasInput(interaction));
+        let advanceOnTargetPress = completion === "host"
+            ? false
+            : (step.advanceOnTargetPress ??
+                (target !== null && tourInteractionPassesCanvasInput(interaction)));
         if (!tourInteractionPassesCanvasInput(interaction) && advanceOnTargetPress) {
             console.warn("[Tour] Blocked interactions cannot receive target presses; disabling target advance");
             advanceOnTargetPress = false;
         }
         if (!target) advanceOnTargetPress = false;
+
+        const advanceOnCameraSettled = completion === "host"
+            ? false
+            : (step.advanceOnCameraSettled ?? false);
 
         const controls = this.resolveStepControls(step);
         const controlsStyle = this.resolveStepControlsStyle(step);
@@ -1095,7 +1408,8 @@ export class TourController {
             placement,
             interaction,
             advanceOnTargetPress,
-            advanceOnCameraSettled: step.advanceOnCameraSettled ?? false,
+            advanceOnCameraSettled,
+            completion,
             dim,
             dimColor: step.dimColor ?? this.theme.dimColor,
             controls,
@@ -1311,6 +1625,8 @@ export class TourController {
      * @returns True when the step has a usable advance path
      */
     private isStepEffective(step: TourResolvedStep): boolean {
+        if (step.completion === "host") return true;
+
         if (step.target) {
             return step.hasCard &&
                 (step.controls.next || step.keyboard === "tour") ||

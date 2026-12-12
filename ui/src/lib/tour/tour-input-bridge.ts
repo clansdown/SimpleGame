@@ -8,14 +8,23 @@ export type TourInputBridgeOptions = {
     isTourActive: () => boolean;
 };
 
+/** Options for detaching the tour input bridge. */
+export type TourInputBridgeDetachOptions = {
+    /**
+     * Whether to cancel a press that began on the canvas. Defaults to true.
+     * Suspension passes false so a host action in progress is not canceled.
+     */
+    cancelActivePress?: boolean;
+};
+
 /**
  * Reconciles canvas pointer presses whose matching release is captured by DOM
  * above the canvas.
  *
  * The engine listens for mouse/touch release on the canvas. When a press begins
- * on the canvas and ends over the tour dimmer or card, the canvas never receives
- * the release. This bridge detects that case and asks the engine to cancel the
- * press without synthesizing a click.
+ * on the canvas and ends over the tour input shield or card, the canvas never
+ * receives the release. This bridge detects that case and asks the engine to
+ * cancel the press without synthesizing a click.
  */
 export class TourInputBridge {
     private readonly getCanvas: () => HTMLCanvasElement | undefined;
@@ -63,12 +72,18 @@ export class TourInputBridge {
     }
 
     /**
-     * Removes listeners and cancels an armed press.
+     * Removes listeners and optionally cancels an armed press.
+     *
+     * @param options - Detach options; cancellation defaults to true
      */
-    detach(): void {
+    detach(options: TourInputBridgeDetachOptions = {}): void {
         if (!this.attached) return;
         this.attached = false;
-        this.cancelActivePress();
+        if (options.cancelActivePress ?? true) {
+            this.cancelActivePress();
+        } else {
+            this.clearPress();
+        }
         window.removeEventListener("pointerdown", this.pointerDownListener, true);
         window.removeEventListener("pointerup", this.pointerUpListener, true);
         window.removeEventListener("pointercancel", this.pointerCancelListener, true);

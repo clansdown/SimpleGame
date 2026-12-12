@@ -104,6 +104,37 @@ export function previousTourStep(): void {
 }
 
 /**
+ * Suspends the active tour surface while leaving the tour active.
+ *
+ * While suspended the overlay is hidden, input and focus are released, and
+ * automatic advancement is suppressed.
+ *
+ * @param freezeCamera - Whether camera updates are held until resume
+ */
+export function suspendTour(freezeCamera: boolean = false): void {
+    activeTour?.suspend(freezeCamera);
+}
+
+/**
+ * Resumes the active tour surface.
+ *
+ * No-op when no tour is active or when it is not suspended.
+ */
+export function resumeTour(): void {
+    activeTour?.resume();
+}
+
+/**
+ * Completes the active tour's current host-owned step.
+ *
+ * @param stepKey - Published step identity from `activeTourState.stepKey`
+ * @returns True when the completion was accepted
+ */
+export function completeTourStep(stepKey: string): boolean {
+    return activeTour?.completeHostStep(stepKey) ?? false;
+}
+
+/**
  * Ends the active tour with the requested terminal outcome.
  *
  * @param outcome - `"finished"` invokes `onFinish`; `"skipped"` invokes

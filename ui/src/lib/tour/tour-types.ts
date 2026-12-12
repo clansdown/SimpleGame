@@ -40,6 +40,9 @@ export type TourInteractionMode =
     | "target"
     | "passthrough";
 
+/** Who may complete a tour step. */
+export type TourCompletionPolicy = "auto" | "host";
+
 /** Shape used for the spotlight cutout and target ring. */
 export type TourHighlightShape =
     | "roundedRect"
@@ -331,12 +334,18 @@ export type TourStep = {
     markdown?: string;
     /** Preferred card placement. Defaults to `"auto"`. */
     placement?: TourPlacement;
-    /** Input/spotlight arbitration. Overrides the tour default, then infers from content. */
+    /** Input arbitration. Overrides the tour default, then infers from content. */
     interaction?: TourInteractionMode;
     /** Advance after a click inside the target. Defaults to true for target/passthrough steps. */
     advanceOnTargetPress?: boolean;
     /** Advance when the step's camera reveal settles. Defaults to false. */
     advanceOnCameraSettled?: boolean;
+    /**
+     * Completion owner. `"auto"` uses target press, camera settling, and
+     * controls. `"host"` disables automatic advancement and waits for
+     * `completeTourStep()`.
+     */
+    completion?: TourCompletionPolicy;
 
     /** Decorative ring options, or false to disable. */
     highlight?: false | TourHighlightOptions;
@@ -345,7 +354,10 @@ export type TourStep = {
      * and an options object enables and configures it.
      */
     pointer?: boolean | TourPointerOptions;
-    /** Dim the world behind the overlay. Defaults to true for target/card steps. */
+    /**
+     * Show the dimmer behind the overlay. Visual only; does not change input
+     * blocking. Defaults to true for target/card steps.
+     */
     dim?: boolean;
     /** Dim color override; ignored when `dim` is false. */
     dimColor?: string;
@@ -535,6 +547,7 @@ export type TourResolvedStep = {
     interaction: TourInteractionMode;
     advanceOnTargetPress: boolean;
     advanceOnCameraSettled: boolean;
+    completion: TourCompletionPolicy;
     dim: boolean;
     dimColor: string;
     controls: ResolvedTourControls;
@@ -573,12 +586,22 @@ export type TourViewState = {
     targetBoardRect: TourRect | null;
     /** Whether Back has an effective previous step. */
     canGoBack: boolean;
-    /** Whether the controller is active. Next/Finish uses effectiveStepCount. */
+    /**
+     * Whether the controller is active. Next/Finish uses effectiveStepCount.
+     * This does not imply the surface is visible; check `suspended`.
+     */
     canGoNext: boolean;
     /** Effective progress in 0..1, or 0 without a step. */
     progress: number;
     /** Whether the engine's click-to-begin/loading phase has completed. */
     gameStarted: boolean;
+    /** Whether the tour surface is suspended while the tour stays active. */
+    suspended: boolean;
+    /**
+     * Whether the current host step's target is currently unresolved. The
+     * published target rectangles retain the last known anchor while true.
+     */
+    targetLost: boolean;
     /** Resolved close-on-Escape policy. */
     closeOnEscape: boolean;
 };
